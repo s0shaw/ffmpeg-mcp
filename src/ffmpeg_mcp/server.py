@@ -5,7 +5,7 @@ from pathlib import Path
 from mcp.server.mcpserver import Image, MCPServer
 from pydantic import BaseModel, Field
 
-from ffmpeg_mcp import camera, edit, ff, vision, workspace
+from ffmpeg_mcp import camera, edit, ff, presets, vision, workspace
 
 mcp = MCPServer(
     "ffmpeg-mcp",
@@ -145,6 +145,20 @@ def crop(workspace_name: str, x: int, y: int, width: int, height: int,
     ws = workspace.get(workspace_name)
     return _result(edit.crop(_source(workspace_name, path), _output(workspace_name, output_name),
                              x, y, width, height), ws)
+
+
+@mcp.tool(description=(
+    "Encode a finished video for a platform. Presets: "
+    + "; ".join(f"{k} ({v['about']}, {v['size'][0]}x{v['size'][1]})" for k, v in presets.PRESETS.items())
+    + ". framing when the aspect ratio differs: blur (fit inside a blurred fill, keeps everything), "
+    "crop (fill the frame; aim with focus_x/focus_y 0-1, e.g. focus_x=0.7 keeps the right side), "
+    "fit (black bars), auto (crop if ratios match, else blur). Check warnings and look at the result."
+))
+def export(workspace_name: str, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,
+           path: str | None = None, output_name: str | None = None) -> dict:
+    ws = workspace.get(workspace_name)
+    out = _output(workspace_name, output_name or preset)
+    return _result(presets.export(_source(workspace_name, path), out, preset, framing, focus_x, focus_y), ws)
 
 
 def main() -> None:

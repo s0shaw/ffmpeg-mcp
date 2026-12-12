@@ -22,3 +22,15 @@ def test_scene_sheet(ws):
     found = [{"start": 0, "end": 3}, {"start": 3, "end": 6}]
     out = workspace.new_file(ws, "analysis", "scenes.jpg")
     assert vision.scene_sheet(src, out, found)["shown"] == 2 and out.stat().st_size > 0
+
+
+def test_vertical_sheet_stays_within_budget(ws, tmp_path):
+    import subprocess
+    from ffmpeg_mcp import ff
+    vertical = tmp_path / "vertical.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=2",
+                    "-pix_fmt", "yuv420p", str(vertical)], check=True)
+    out = tmp_path / "sheet.jpg"
+    vision.contact_sheet(vertical, out, cols=4, rows=4)
+    video = ff.probe(out)["video"]
+    assert video["width"] <= vision.SHEET_WIDTH and video["height"] <= vision.SHEET_WIDTH

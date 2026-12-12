@@ -21,9 +21,16 @@ def window(src: Path, start: float, end: float | None) -> tuple[float, float, di
     return start, end, info
 
 
+def cell_width(src: Path, cols: int, rows: int) -> int:
+    """Widest cell that keeps the whole grid inside SHEET_WIDTH x SHEET_WIDTH."""
+    video = ff.probe(src)["video"]
+    by_height = SHEET_WIDTH * video["width"] // (video["height"] * rows)
+    return max(64, min(SHEET_WIDTH // cols, by_height)) // 2 * 2
+
+
 def _sheet(src: Path, out: Path, start: float, span: float, prefix: str, cols: int, rows: int,
            input_args: tuple[str, ...] = ()) -> None:
-    cell = SHEET_WIDTH // cols
+    cell = cell_width(src, cols, rows)
     grid = f"fps={cols * rows}/{span},scale={cell}:-2,{timestamp(start, max(14, cell // 16))},tile={cols}x{rows}"
     ff.run([
         *input_args, "-ss", str(start), "-t", str(span), "-i", str(src),
@@ -62,7 +69,7 @@ def scene_sheet(src: Path, out: Path, scene_list: list[dict], cols: int = 4) -> 
     """One frame from early in every scene (skips fades), labeled with its time."""
     shown = scene_list[:cols * 6]
     rows = -(-len(shown) // cols)
-    cell = SHEET_WIDTH // cols
+    cell = cell_width(src, cols, rows)
     fps = ff.probe(src)["video"]["fps"]
     # shortcut: frame index from time assumes constant frame rate; switch to pts-based select if VFR sources misalign
     picks = "+".join(f"eq(n\\,{round((s['start'] + min(0.5, (s['end'] - s['start']) * 0.3)) * fps)})" for s in shown)

@@ -1,0 +1,72 @@
+from pathlib import Path
+
+from ffmpeg_mcp import ff
+
+# max_fps caps the source rate; bitrates are ceilings for a quality-targeted (CRF) encode
+PRESETS = {
+    "shorts": {"size": (1080, 1920), "max_fps": 60, "video_k": (8000, 12000), "audio_k": 384, "max_seconds": 180,
+               "about": "YouTube Shorts, vertical 9:16"},
+    "tiktok": {"size": (1080, 1920), "max_fps": 60, "video_k": (8000, 12000), "audio_k": 192,
+               "about": "TikTok, vertical 9:16"},
+    "reels": {"size": (1080, 1920), "max_fps": 30, "video_k": (8000, 8000), "audio_k": 192,
+              "about": "Instagram/Facebook Reels, vertical 9:16, constant 30 fps max"},
+    "youtube_1080": {"size": (1920, 1080), "max_fps": 60, "video_k": (8000, 12000), "audio_k": 384,
+                     "about": "YouTube 1080p, 16:9"},
+    "youtube_4k": {"size": (3840, 2160), "max_fps": 60, "video_k": (45000, 68000), "audio_k": 384,
+                   "about": "YouTube 2160p, 16:9"},
+    "x": {"size": (1920, 1080), "max_fps": 60, "video_k": (8000, 8000), "audio_k": 192,
+          "about": "X (Twitter), 16:9"},
+    "square": {"size": (1080, 1080), "max_fps": 30, "video_k": (8000, 8000), "audio_k": 192,
+               "about": "Instagram/Facebook/LinkedIn feed, 1:1"},
+}
+FRAMINGS = ("auto", "blur", "crop", "fit")
+
+
+def _framing_filter(framing: str, w: int, h: int, focus_x: float, focus_y: float) -> str:
+    if framing == "crop":
+        return (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"crop={w}:{h}:x='(iw-{w})*{focus_x}':y='(ih-{h})*{focus_y}'")
+    if framing == "fit":
+        return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+    return (f"split[bg][fg];[bg]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
+            f"boxblur=luma_radius=min(h\\,w)/20:luma_power=2[bgb];"
+            f"[fg]scale={w}:{h}:force_original_aspect_ratio=decrease[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2")
+
+
+def export(src: Path, out: Path, preset: str, framing: str = "auto",
+           focus_x: float = 0.5, focus_y: float = 0.5) -> dict:
+    if preset not in PRESETS:
+        raise ValueError(f"preset must be one of {list(PRESETS)}")
+    if framing not in FRAMINGS:
+        raise ValueError(f"framing must be one of {FRAMINGS}")
+    if not (0 <= focus_x <= 1 and 0 <= focus_y <= 1):
+        raise ValueError("focus_x and focus_y are fractions between 0 and 1")
+    p = PRESETS[preset]
+    info = ff.probe(src)
+    video = info["video"]
+    if video is None:
+        raise ValueError("source has no video stream")
+    w, h = p["size"]
+    if framing == "auto":
+        mismatch = abs((video["width"] / video["height"]) / (w / h) - 1)
+        framing = "crop" if mismatch < 0.05 else "blur"
+    fps = min(video["fps"] or 30, p["max_fps"])
+    high_rate = fps > 30
+    maxrate = p["video_k"][1 if high_rate else 0]
+    vf = f"[0:v]{_framing_filter(framing, w, h, focus_x, focus_y)},fps={fps},format=yuv420p[v]"
+    ff.run([
+        "-i", str(src), "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-crf", "19",
+        "-maxrate", f"{maxrate}k", "-bufsize", f"{maxrate * 2}k",
+        "-g", str(round(fps * 2)), "-flags", "+cgop", "-fps_mode", "cfr",
+        "-c:a", "aac", "-b:a", f"{p['audio_k']}k", "-ar", "48000", "-ac", "2",
+        "-movflags", "+faststart", "-y", str(out),
+    ])
+    warnings = []
+    if video["width"] < w * 0.9 and video["height"] < h * 0.9:
+        warnings.append(f"source {video['width']}x{video['height']} was upscaled; expect softness")
+    if p.get("max_seconds") and info["duration"] > p["max_seconds"]:
+        warnings.append(f"{preset} allows up to {p['max_seconds']}s; this is {info['duration']:.0f}s")
+    if info["audio"] is None:
+        warnings.append("no audio track")
+    return {"file": out, "preset": preset, "framing": framing, "fps": fps, "warnings": warnings}
