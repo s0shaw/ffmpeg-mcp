@@ -1,9 +1,11 @@
 import argparse
 import json
+from pathlib import Path
 
 from mcp.server.mcpserver import Image, MCPServer
+from pydantic import BaseModel, Field
 
-from ffmpeg_mcp import camera, ff, vision, workspace
+from ffmpeg_mcp import camera, edit, ff, vision, workspace
 
 mcp = MCPServer(
     "ffmpeg-mcp",
@@ -94,6 +96,55 @@ def scenes(workspace_name: str, cols: int = 4, path: str | None = None) -> list:
     scene_list = [{"start": a, "end": b, "duration": round(b - a, 2)} for a, b in zip(bounds, bounds[1:])]
     out = workspace.new_file(workspace_name, "analysis", "scenes.jpg")
     return _with_image(vision.scene_sheet(src, out, scene_list, cols), ws)
+
+
+class Segment(BaseModel):
+    start: float = Field(0, description="seconds into the clip")
+    end: float | None = Field(None, description="seconds; defaults to clip end")
+    speed: float = Field(1, description="0.1-16; 2 = twice as fast")
+    path: str | None = Field(None, description="workspace-relative clip; defaults to the source video")
+
+
+def _output(workspace_name: str, name: str):
+    return workspace.new_file(workspace_name, "output", f"{Path(name).stem}.mp4")
+
+
+def _result(info: dict, ws) -> dict:
+    out = info.pop("file")
+    return {"file": out.relative_to(ws).as_posix(), **info, **{"probe": ff.probe(out)}}
+
+
+@mcp.tool()
+def cut(workspace_name: str, segments: list[Segment], output_name: str = "cut") -> dict:
+    """Render segments in order into one new video: trim, drop parts, reorder, change speed, join clips.
+    Clips are fitted to the first segment's size and fps. Check the result with contact_sheet(path=...)."""
+    ws = workspace.get(workspace_name)
+    parts = [{"src": _source(workspace_name, s.path), "start": s.start,
+              **({"end": s.end} if s.end is not None else {}), "speed": s.speed} for s in segments]
+    return _result(edit.cut(parts, _output(workspace_name, output_name)), ws)
+
+
+@mcp.tool()
+def add_text(workspace_name: str, text: str, start: float = 0, end: float | None = None,
+             position: str = "bottom", size: float = 0.06, color: str = "white", box: bool = True,
+             path: str | None = None, output_name: str = "text") -> dict:
+    """Burn text into a video. position: top, center, bottom, top-left, top-right, bottom-left, bottom-right.
+    size is a fraction of video height (0.06 = subtitle, 0.1 = title). Use \n for line breaks."""
+    ws = workspace.get(workspace_name)
+    text_file = workspace.new_file(workspace_name, "analysis", "text.txt")
+    text_file.write_text(text, encoding="utf-8")
+    info = edit.add_text(_source(workspace_name, path), _output(workspace_name, output_name), text_file,
+                         start, end, position, size, color, box)
+    return _result(info, ws)
+
+
+@mcp.tool()
+def crop(workspace_name: str, x: int, y: int, width: int, height: int,
+         path: str | None = None, output_name: str = "crop") -> dict:
+    """Crop to a pixel box (x, y = top-left corner). Get the frame size from probe first."""
+    ws = workspace.get(workspace_name)
+    return _result(edit.crop(_source(workspace_name, path), _output(workspace_name, output_name),
+                             x, y, width, height), ws)
 
 
 def main() -> None:
