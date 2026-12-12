@@ -11,6 +11,8 @@ RATE = 12
 _ys, _xs = np.mgrid[0:H - B + 1:STEP, 0:W - B + 1:STEP]
 CENTERS = np.stack([_xs.ravel() + B / 2 - W / 2, _ys.ravel() + B / 2 - H / 2], 1).astype(np.float32)
 NB = len(CENTERS)
+COLUMN = (_xs.ravel() // STEP).astype(int)
+COLUMN_X = (np.unique(_xs) + B / 2) / W
 WINDOW = np.outer(np.hanning(B), np.hanning(B)).astype(np.float32)
 # block shift = translation + zoom * offset + rotation * perpendicular(offset)
 MODEL = np.zeros((2 * NB, 4), np.float32)
@@ -102,6 +104,7 @@ def measure(prev_img, img, prev_blocks, cur_blocks) -> dict:
         "match": float(inliers.sum() / max(ok.sum(), 1)) if sol is not None else 0.0,
         "objects": float((ok & ~inliers & (size > 0.5)).mean()),
         "fixed": float((ok & ~inliers & (size < 0.2)).mean()),
+        "object_columns": np.bincount(COLUMN, weights=(ok & ~inliers & (size > 0.5)) * size, minlength=len(COLUMN_X)),
         "camera": None,
     }
     if sol is not None:
@@ -188,3 +191,71 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
                  "screen_fixed_overlay_pct = share of frame that stays put while the camera moves (HUD, UI, watermark). "
                  "unknown = too little texture to tell."),
     }
+
+
+MIN_FOCUS_ENERGY = 8
+FOCUS_WINDOW = 3.0
+MIN_FOCUS_MOVE = 0.15
+FOCUS_PAN = 1.0
+
+
+def _best_focus(group: list[dict], width_fraction: float) -> float | None:
+    if not group or width_fraction >= 1:
+        return None
+    energy = sum((p["object_columns"] for p in group), np.zeros(len(COLUMN_X)))
+    if energy.sum() / len(group) < MIN_FOCUS_ENERGY:
+        return None
+    centers = np.linspace(width_fraction / 2, 1 - width_fraction / 2, 41)
+    inside = np.abs(COLUMN_X[None, :] - centers[:, None]) <= width_fraction / 2
+    scores = inside @ energy
+    best = centers[scores == scores.max()]
+    center = float(best[np.argmin(np.abs(best - 0.5))])
+    return round((center - width_fraction / 2) / (1 - width_fraction), 3)
+
+
+def focus_track(src: Path, width_fraction: float) -> list[dict]:
+    """Horizontal crop position over time (0 = left edge, 1 = right edge) that keeps independent motion
+    inside a window width_fraction of the frame wide. Each key holds from its time until the next key;
+    shots without clear motion stay centered."""
+    from ffmpeg_mcp.vision import window
+
+    start, end, _ = window(src, 0, None)
+    pairs = [p for p in measure_all(src, start, end)]
+    cuts = [p["t"] + 0.5 / RATE for p in pairs if p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH]
+    usable = [p for p in pairs if p["match"] >= 0.5]  # skip fades and blur where the camera model breaks down
+    bounds = [start, *cuts, end]
+    shots = []
+    for lo, hi in zip(bounds, bounds[1:]):
+        in_shot = [p for p in usable if lo <= p["t"] < hi]
+        shot_focus = _best_focus(in_shot, width_fraction)
+        shot_focus = 0.5 if shot_focus is None else shot_focus
+        count = max(1, int((hi - lo) / FOCUS_WINDOW))
+        edges = np.linspace(lo, hi, count + 1)
+        keys = []
+        for a, b in zip(edges, edges[1:]):
+            f = _best_focus([p for p in in_shot if a <= p["t"] < b], width_fraction)
+            f = shot_focus if f is None or count == 1 else f
+            if keys and abs(f - keys[-1][1]) < MIN_FOCUS_MOVE:
+                f = keys[-1][1]
+            keys.append([round(float(a), 3), f])
+        shots.append({"start": round(lo, 3), "end": round(hi, 3), "keys": keys})
+    return shots
+
+
+def focus_expression(shots: list[dict]) -> str:
+    """ffmpeg expression in t: hold each key, pan to the next over the last FOCUS_PAN seconds, jump at cuts."""
+    pieces = []
+    for shot in shots:
+        keys = shot["keys"]
+        pieces.append((shot["start"], f"{keys[0][1]}"))
+        for (t0, f0), (t1, f1) in zip(keys, keys[1:]):
+            if f1 == f0:
+                continue
+            pan = min(FOCUS_PAN, (t1 - t0) / 2)
+            begin = round(t1 - pan, 3)
+            pieces.append((begin, f"({f0}+({f1}-{f0})*(t-{begin})/{pan})"))
+            pieces.append((t1, f"{f1}"))
+    expr = pieces[-1][1]
+    for (_, value), (t1, _) in zip(reversed(pieces[:-1]), reversed(pieces[1:])):
+        expr = f"if(lt(t,{t1}),{value},{expr})"
+    return expr

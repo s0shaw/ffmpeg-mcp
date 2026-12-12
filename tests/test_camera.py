@@ -43,3 +43,26 @@ def test_pan_then_still(media, panel):
 def test_hard_cut(ws):
     result = camera.analyze(workspace.resolve(ws, workspace.main_source(ws)))
     assert len(result["cuts"]) == 1 and abs(result["cuts"][0] - 3) < 0.1
+
+
+def test_focus_follows_motion(tmp_path):
+    """Still background, a moving box on the right for 3s, hard cut, then on the left."""
+    still_image = tmp_path / "bg.png"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=s=1280x720",
+                    "-frames:v", "1", str(still_image)], check=True)
+    clip = tmp_path / "box.mp4"
+    box = "[1]format=yuv420p[box]"
+    graph = (f"{box};[box]split[b1][b2];"
+             "[0]crop=1280:720:0:0,split[bg1][bg2];"
+             "[bg1][b1]overlay=x='1000+60*sin(t*4)':y='300+60*cos(t*4)',trim=duration=3[s1];"
+             "[bg2]hflip[bgf];[bgf][b2]overlay=x='150+60*sin(t*4)':y='300+60*cos(t*4)',trim=duration=3,"
+             "setpts=PTS-STARTPTS[s2];[s1][s2]concat=n=2:v=1[out]")
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-framerate", "30", "-t", "3",
+                    "-i", str(still_image), "-f", "lavfi", "-i", "testsrc2=s=120x120:r=30:d=3",
+                    "-filter_complex", graph, "-map", "[out]", "-pix_fmt", "yuv420p", str(clip)], check=True)
+    shots = camera.focus_track(clip, 0.32)
+    assert len(shots) == 2
+    assert shots[0]["keys"][0][1] > 0.7 and shots[1]["keys"][0][1] < 0.3
+    expr = camera.focus_expression(shots)
+    assert expr.startswith("if(lt(t,") and expr.count("if(") == len(shots) - 1
+
