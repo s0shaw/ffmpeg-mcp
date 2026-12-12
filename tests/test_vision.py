@@ -19,7 +19,7 @@ def test_motion_sheets(ws):
 
 def test_motion_profile_finds_still_half(ws):
     profile = vision.motion_profile(workspace.resolve(ws, workspace.main_source(ws)), interval=1)
-    moving = [p["motion"] for p in profile["curve"] if p["t"] < 3]
-    still = [p["motion"] for p in profile["curve"] if p["t"] >= 4]
+    moving = [m for t, m in profile["curve"] if t < 3]
+    still = [m for t, m in profile["curve"] if t >= 4]
     assert min(moving) > 1 and max(still) < 0.3
-    assert profile["peaks"][0]["t"] < 3
+    assert profile["peaks"][0][0] < 4

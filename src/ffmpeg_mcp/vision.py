@@ -74,9 +74,8 @@ def motion_profile(src: Path, start: float = 0, end: float | None = None, interv
             time = float(m.group(1))
         elif m := re.search(r"YAVG=([\d.]+)", line):
             buckets.setdefault(int(time // interval), []).append(float(m.group(1)))
-    curve = [{"t": round(start + b * interval, 3), "motion": round(sum(v) / len(v), 2)}
-             for b, v in sorted(buckets.items())]
-    peaks = sorted(curve, key=lambda p: p["motion"], reverse=True)[:5]
-    still = [p["t"] for p in curve if p["motion"] < 0.3]
+    curve = [[round(start + b * interval, 3), round(sum(v) / len(v), 2)] for b, v in sorted(buckets.items())]
+    peaks = sorted(curve, key=lambda p: p[1], reverse=True)[:5]
+    still = [t for t, m in curve if m < 0.3]
     return {"interval": interval, "curve": curve, "peaks": peaks, "still_starts": still,
-            "note": "motion = mean absolute luma change per frame, 0-255; under 0.3 is effectively still"}
+            "note": "pairs are [time, motion]; motion = mean absolute luma change per frame, 0-255; under 0.3 is effectively still"}
