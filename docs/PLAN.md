@@ -25,10 +25,12 @@ Each item is a `feat/*` branch merged into `main` with atomic commits.
 3. `feat/contact-sheet`: timestamped frame grid for a time range.
 4. `feat/motion`: motion views: frame difference, motion vectors, motion trail.
 5. `feat/scenes`: scene cut detection with timestamps.
+   `feat/camera`: whole-video numeric pass at low resolution (12 fps, 192x108): cuts, camera
+   pan/tilt/zoom/rotate, independent object motion, screen-fixed overlays. Images only on demand.
 6. `feat/edit`: trim, concat, speed, crop, text overlay.
 7. `feat/presets`: platform render presets (Shorts/Reels/TikTok, YouTube, square).
 8. `feat/smart-crop`: horizontal to vertical reframing driven by motion.
 9. `feat/guides`: video-type guides: screencast/tutorial, gaming highlight, visual montage.
 10. `feat/clients`: setup docs for each client.
 
-Later: audio (silence, loudness, waveform), transcription, beat sync.
+Later: camera-compensated diff images, audio (silence, loudness, waveform), transcription, beat sync.
