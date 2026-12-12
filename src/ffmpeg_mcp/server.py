@@ -3,16 +3,17 @@ import json
 from pathlib import Path
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.prompts import Prompt
 from pydantic import BaseModel, Field
 
-from ffmpeg_mcp import camera, edit, ff, presets, vision, workspace
+from ffmpeg_mcp import camera, edit, ff, guides, presets, vision, workspace
 
 mcp = MCPServer(
     "ffmpeg-mcp",
     instructions=(
         "Video editing with ffmpeg. Every video lives in its own workspace. "
         "You cannot watch video: use the analysis tools to see frames and motion "
-        "before deciding on cuts."
+        "before deciding on cuts. Read guide('workflow') first, then the guide for the video type."
     ),
 )
 
@@ -161,6 +162,27 @@ def export(workspace_name: str, preset: str, framing: str = "auto", focus_x: flo
     ws = workspace.get(workspace_name)
     out = _output(workspace_name, output_name or preset)
     return _result(presets.export(_source(workspace_name, path), out, preset, framing, focus_x, focus_y), ws)
+
+
+@mcp.tool(description=(
+    "Editing guides. Read 'workflow' before your first edit, then the one matching the video: "
+    + "; ".join(f"{n}: {guides.summary(n)}" for n in guides.names())
+))
+def guide(name: str = "workflow") -> str:
+    return guides.read(name)
+
+
+def _register_prompt(name: str) -> None:
+    def prompt(workspace_name: str, goal: str) -> str:
+        return (f"{guides.read('workflow')}\n\n{guides.read(name)}\n\n"
+                f"Workspace: {workspace_name}\nGoal: {goal}\nStart by mapping the video, then propose a plan.")
+
+    mcp.add_prompt(Prompt.from_function(prompt, name=f"edit_{name}", description=guides.summary(name)))
+
+
+for _name in guides.names():
+    if _name != "workflow":
+        _register_prompt(_name)
 
 
 def main() -> None:
