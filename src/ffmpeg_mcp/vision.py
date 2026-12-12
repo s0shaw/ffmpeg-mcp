@@ -50,7 +50,7 @@ def motion_sheet(src: Path, out: Path, mode: str = "diff", start: float = 0, end
     # each cell accumulates the frames since the previous cell
     frames = max(2, min(1024, round((info["video"]["fps"] or 30) * span / (cols * rows))))
     prefix, input_args = {
-        "diff": (f"format=gray,tblend=all_mode=difference,tmix=frames={frames},lut=c0='min(val*8,255)',format=yuv420p,", ()),
+        "diff": (f"format=gray,tblend=all_mode=difference,tmix=frames={frames},lut=c0='255*pow(min(val*4,255)/255,0.6)',format=yuv420p,", ()),
         "trail": (f"tmix=frames={frames},", ()),
         "vectors": ("codecview=mv=pf+bf+bb,", ("-flags2", "+export_mvs")),
     }[mode]
