@@ -1,9 +1,12 @@
 import argparse
 import json
+import secrets
+import sys
 from pathlib import Path
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.prompts import Prompt
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
 from ffmpeg_mcp import camera, edit, ff, guides, presets, vision, workspace
@@ -190,11 +193,26 @@ def main() -> None:
     parser.add_argument("--http", action="store_true", help="serve streamable HTTP instead of stdio")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--path", default="/mcp", help="HTTP endpoint path")
+    parser.add_argument("--public-host", action="append", default=[],
+                        help="public host name a tunnel forwards to this server, e.g. abc.trycloudflare.com")
     args = parser.parse_args()
-    if args.http:
-        mcp.run("streamable-http", host=args.host, port=args.port)
-    else:
+    if not args.http:
         mcp.run()
+        return
+    path = args.path
+    if args.public_host and path == "/mcp":
+        # anyone with the URL can read and write workspaces, so never expose a guessable path
+        path = f"/mcp-{secrets.token_urlsafe(16)}"
+    security = TransportSecuritySettings(
+        allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", *args.public_host],
+        allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*",
+                         *(f"https://{h}" for h in args.public_host)],
+    )
+    for h in args.public_host:
+        print(f"ffmpeg-mcp public endpoint: https://{h}{path}", file=sys.stderr)
+    print(f"ffmpeg-mcp local endpoint: http://{args.host}:{args.port}{path}", file=sys.stderr)
+    mcp.run("streamable-http", host=args.host, port=args.port, streamable_http_path=path, transport_security=security)
 
 
 if __name__ == "__main__":
