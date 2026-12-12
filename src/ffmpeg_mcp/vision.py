@@ -74,9 +74,40 @@ def motion_profile(src: Path, start: float = 0, end: float | None = None, interv
             time = float(m.group(1))
         elif m := re.search(r"YAVG=([\d.]+)", line):
             buckets.setdefault(int(time // interval), []).append(float(m.group(1)))
-    curve = [{"t": round(start + b * interval, 3), "motion": round(sum(v) / len(v), 2)}
-             for b, v in sorted(buckets.items())]
-    peaks = sorted(curve, key=lambda p: p["motion"], reverse=True)[:5]
-    still = [p["t"] for p in curve if p["motion"] < 0.3]
+    curve = [[round(start + b * interval, 3), round(sum(v) / len(v), 2)] for b, v in sorted(buckets.items())]
+    peaks = sorted(curve, key=lambda p: p[1], reverse=True)[:5]
+    still = [t for t, m in curve if m < 0.3]
     return {"interval": interval, "curve": curve, "peaks": peaks, "still_starts": still,
-            "note": "motion = mean absolute luma change per frame, 0-255; under 0.3 is effectively still"}
+            "note": "pairs are [time, motion]; motion = mean absolute luma change per frame, 0-255; under 0.3 is effectively still"}
+
+
+def scenes(src: Path, threshold: float = 0.3, min_length: float = 0.5) -> list[dict]:
+    duration = ff.probe(src)["duration"]
+    out = ff.run([
+        "-i", str(src), "-an",
+        "-vf", f"scale=320:-2,select='gt(scene,{threshold})',metadata=print:file=-",
+        "-f", "null", "-",
+    ])
+    cuts = [0.0]
+    for t in (float(m) for m in re.findall(r"pts_time:([\d.]+)", out)):
+        if t - cuts[-1] >= min_length:
+            cuts.append(t)
+    bounds = [*cuts, duration]
+    return [{"start": round(a, 3), "end": round(b, 3), "duration": round(b - a, 3)}
+            for a, b in zip(bounds, bounds[1:])]
+
+
+def scene_sheet(src: Path, out: Path, scene_list: list[dict], cols: int = 4) -> dict:
+    """First frame of every scene, labeled with its start time."""
+    shown = scene_list[:cols * 6]
+    rows = -(-len(shown) // cols)
+    cell = SHEET_WIDTH // cols
+    fps = ff.probe(src)["video"]["fps"]
+    # shortcut: frame index from time assumes constant frame rate; switch to pts-based select if VFR sources misalign
+    picks = "+".join(f"eq(n\\,{round(s['start'] * fps)})" for s in shown)
+    ff.run([
+        "-i", str(src), "-an",
+        "-vf", f"select='{picks}',scale={cell}:-2,{timestamp(0, max(14, cell // 16))},tile={cols}x{rows}",
+        "-frames:v", "1", "-q:v", "3", "-y", str(out),
+    ])
+    return {"image": out, "scenes": scene_list, "shown": len(shown)}

@@ -81,6 +81,17 @@ def motion_profile(workspace_name: str, start: float = 0, end: float | None = No
     return vision.motion_profile(_source(workspace_name, path), start, end, interval)
 
 
+@mcp.tool()
+def scenes(workspace_name: str, threshold: float = 0.3, min_length: float = 0.5,
+           cols: int = 4, path: str | None = None) -> list:
+    """Detect hard cuts. Returns scene list plus an image of each scene's first frame (up to 24).
+    Lower threshold (0.1-0.2) catches softer changes; higher (0.4+) only hard cuts."""
+    ws = workspace.get(workspace_name)
+    src = _source(workspace_name, path)
+    out = workspace.new_file(workspace_name, "analysis", "scenes.jpg")
+    return _with_image(vision.scene_sheet(src, out, vision.scenes(src, threshold, min_length), cols), ws)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="ffmpeg-mcp")
     parser.add_argument("--http", action="store_true", help="serve streamable HTTP instead of stdio")
