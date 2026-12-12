@@ -67,7 +67,8 @@ def contact_sheet(workspace_name: str, start: float = 0, end: float | None = Non
 def motion_sheet(workspace_name: str, mode: str = "diff", start: float = 0, end: float | None = None,
                  cols: int = 4, rows: int = 4, path: str | None = None) -> list:
     """See movement as an image grid. Each cell summarizes the motion since the previous cell.
-    diff: only moving pixels, bright = more motion (best for what moves and where).
+    diff: only moving pixels, bright = more motion (best for what moves and where). Static overlays stay dark.
+    If the whole frame lights up, the camera is panning/zooming rather than an object moving.
     trail: long-exposure blur showing paths. vectors: codec motion arrows (direction; noisy on flat areas)."""
     ws = workspace.get(workspace_name)
     out = workspace.new_file(workspace_name, "analysis", f"motion_{mode}_{_span(start, end)}.jpg")
@@ -85,7 +86,8 @@ def motion_profile(workspace_name: str, start: float = 0, end: float | None = No
 def scenes(workspace_name: str, threshold: float = 0.3, min_length: float = 0.5,
            cols: int = 4, path: str | None = None) -> list:
     """Detect hard cuts. Returns scene list plus an image of each scene's first frame (up to 24).
-    Lower threshold (0.1-0.2) catches softer changes; higher (0.4+) only hard cuts."""
+    Lower threshold (0.1-0.2) catches softer changes; higher (0.4+) only hard cuts.
+    Fast pans and head turns in screen/VR/game recordings can register as cuts: check the image."""
     ws = workspace.get(workspace_name)
     src = _source(workspace_name, path)
     out = workspace.new_file(workspace_name, "analysis", "scenes.jpg")
