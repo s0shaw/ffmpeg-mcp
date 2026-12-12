@@ -1,4 +1,3 @@
-import re
 from pathlib import Path
 
 from ffmpeg_mcp import ff, fonts
@@ -59,52 +58,14 @@ def motion_sheet(src: Path, out: Path, mode: str = "diff", start: float = 0, end
             "every_seconds": round(span / (cols * rows), 3), "window_frames": frames}
 
 
-def motion_profile(src: Path, start: float = 0, end: float | None = None, interval: float = 0.5) -> dict:
-    start, end, _ = window(src, start, end)
-    out = ff.run([
-        "-ss", str(start), "-t", str(end - start), "-i", str(src), "-an",
-        "-vf", "scale=320:-2,format=gray,tblend=all_mode=difference,signalstats,"
-               "metadata=print:key=lavfi.signalstats.YAVG:file=-",
-        "-f", "null", "-",
-    ])
-    buckets: dict[int, list[float]] = {}
-    time = 0.0
-    for line in out.splitlines():
-        if m := re.search(r"pts_time:([\d.]+)", line):
-            time = float(m.group(1))
-        elif m := re.search(r"YAVG=([\d.]+)", line):
-            buckets.setdefault(int(time // interval), []).append(float(m.group(1)))
-    curve = [[round(start + b * interval, 3), round(sum(v) / len(v), 2)] for b, v in sorted(buckets.items())]
-    peaks = sorted(curve, key=lambda p: p[1], reverse=True)[:5]
-    still = [t for t, m in curve if m < 0.3]
-    return {"interval": interval, "curve": curve, "peaks": peaks, "still_starts": still,
-            "note": "pairs are [time, motion]; motion = mean absolute luma change per frame, 0-255; under 0.3 is effectively still"}
-
-
-def scenes(src: Path, threshold: float = 0.3, min_length: float = 0.5) -> list[dict]:
-    duration = ff.probe(src)["duration"]
-    out = ff.run([
-        "-i", str(src), "-an",
-        "-vf", f"scale=320:-2,select='gt(scene,{threshold})',metadata=print:file=-",
-        "-f", "null", "-",
-    ])
-    cuts = [0.0]
-    for t in (float(m) for m in re.findall(r"pts_time:([\d.]+)", out)):
-        if t - cuts[-1] >= min_length:
-            cuts.append(t)
-    bounds = [*cuts, duration]
-    return [{"start": round(a, 3), "end": round(b, 3), "duration": round(b - a, 3)}
-            for a, b in zip(bounds, bounds[1:])]
-
-
 def scene_sheet(src: Path, out: Path, scene_list: list[dict], cols: int = 4) -> dict:
-    """First frame of every scene, labeled with its start time."""
+    """One frame from early in every scene (skips fades), labeled with its time."""
     shown = scene_list[:cols * 6]
     rows = -(-len(shown) // cols)
     cell = SHEET_WIDTH // cols
     fps = ff.probe(src)["video"]["fps"]
     # shortcut: frame index from time assumes constant frame rate; switch to pts-based select if VFR sources misalign
-    picks = "+".join(f"eq(n\\,{round(s['start'] * fps)})" for s in shown)
+    picks = "+".join(f"eq(n\\,{round((s['start'] + min(0.5, (s['end'] - s['start']) * 0.3)) * fps)})" for s in shown)
     ff.run([
         "-i", str(src), "-an",
         "-vf", f"select='{picks}',scale={cell}:-2,{timestamp(0, max(14, cell // 16))},tile={cols}x{rows}",

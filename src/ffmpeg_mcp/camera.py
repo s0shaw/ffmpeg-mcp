@@ -1,0 +1,190 @@
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+from ffmpeg_mcp import ff
+
+W, H, B = 192, 108, 24
+STEP = B // 2
+RATE = 12
+_ys, _xs = np.mgrid[0:H - B + 1:STEP, 0:W - B + 1:STEP]
+CENTERS = np.stack([_xs.ravel() + B / 2 - W / 2, _ys.ravel() + B / 2 - H / 2], 1).astype(np.float32)
+NB = len(CENTERS)
+WINDOW = np.outer(np.hanning(B), np.hanning(B)).astype(np.float32)
+# block shift = translation + zoom * offset + rotation * perpendicular(offset)
+MODEL = np.zeros((2 * NB, 4), np.float32)
+MODEL[0::2, 0] = 1
+MODEL[0::2, 2] = CENTERS[:, 0]
+MODEL[0::2, 3] = -CENTERS[:, 1]
+MODEL[1::2, 1] = 1
+MODEL[1::2, 2] = CENTERS[:, 1]
+MODEL[1::2, 3] = CENTERS[:, 0]
+
+
+def frames(src: Path, start: float, end: float):
+    proc = subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-t", str(end - start), "-i", str(src),
+         "-an", "-vf", f"fps={RATE},scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    size = W * H
+    count = 0
+    while len(chunk := proc.stdout.read(size)) == size:
+        count += 1
+        yield np.frombuffer(chunk, np.uint8).reshape(H, W).astype(np.float32)
+    err = proc.stderr.read().decode(errors="replace")
+    if proc.wait() != 0 and not count:
+        raise ff.FFmpegError(err.strip()[-2000:])
+
+
+def blocks(img: np.ndarray) -> np.ndarray:
+    return np.lib.stride_tricks.sliding_window_view(img, (B, B))[::STEP, ::STEP].reshape(-1, B, B)
+
+
+def _subpixel(c0, before, after):
+    den = before - 2 * c0 + after
+    safe = np.where(np.abs(den) > 1e-6, den, 1)
+    return np.where(np.abs(den) > 1e-6, np.clip((before - after) / (2 * safe), -0.5, 0.5), 0)
+
+
+def shifts(a: np.ndarray, b: np.ndarray):
+    """Phase correlation per block: shift vectors, peak strength, texture."""
+    fa = np.fft.fft2((a - a.mean((1, 2), keepdims=True)) * WINDOW)
+    fb = np.fft.fft2((b - b.mean((1, 2), keepdims=True)) * WINDOW)
+    cross = fb * np.conj(fa)
+    corr = np.fft.ifft2(cross / (np.abs(cross) + 1e-6)).real
+    flat = corr.reshape(len(corr), -1)
+    dy, dx = np.unravel_index(flat.argmax(1), (B, B))
+    n = np.arange(len(corr))
+    c0 = corr[n, dy, dx]
+    fx = _subpixel(c0, corr[n, dy, (dx - 1) % B], corr[n, dy, (dx + 1) % B])
+    fy = _subpixel(c0, corr[n, (dy - 1) % B, dx], corr[n, (dy + 1) % B, dx])
+    vec = np.stack([np.where(dx > B // 2, dx - B, dx) + fx, np.where(dy > B // 2, dy - B, dy) + fy], 1)
+    return vec.astype(np.float32), c0, a.std((1, 2))
+
+
+_rng = np.random.default_rng(0)
+
+
+def fit(vec: np.ndarray, ok: np.ndarray, thresh: float = 0.35, hypotheses: int = 64):
+    """RANSAC similarity fit, so static overlays and moving objects don't bend the camera estimate."""
+    idx = np.flatnonzero(ok)
+    if len(idx) < 4:
+        return None, np.zeros(NB, bool)
+    v = vec.reshape(-1)
+    pairs = _rng.choice(idx, size=(hypotheses, 2))
+    pairs = pairs[pairs[:, 0] != pairs[:, 1]]
+    rows = np.stack([np.concatenate([MODEL[2 * a:2 * a + 2], MODEL[2 * b:2 * b + 2]]) for a, b in pairs])
+    rhs = np.stack([np.concatenate([v[2 * a:2 * a + 2], v[2 * b:2 * b + 2]]) for a, b in pairs])
+    solvable = np.abs(np.linalg.det(rows)) > 1e-3
+    candidates = [np.linalg.solve(rows[solvable], rhs[solvable][..., None])[..., 0], np.zeros((1, 4), np.float32)]
+    translations = np.zeros((len(idx), 4), np.float32)
+    translations[:, :2] = vec[idx]
+    candidates.append(translations)
+    sols = np.concatenate(candidates)
+    residual = np.abs(sols @ MODEL.T - v).reshape(len(sols), NB, 2).max(2)
+    inliers = ok & (residual[((residual < thresh) & ok).sum(1).argmax()] < thresh)
+    for _ in range(2):
+        w = np.repeat(inliers, 2)
+        sol, *_ = np.linalg.lstsq(MODEL[w], v[w], rcond=None)
+        inliers = ok & (np.abs(MODEL @ sol - v).reshape(NB, 2).max(1) < thresh)
+    return sol, inliers
+
+
+def measure(prev_img, img, prev_blocks, cur_blocks) -> dict:
+    vec, peak, texture = shifts(prev_blocks, cur_blocks)
+    ok = (texture > 4) & (peak > 0.15)
+    sol, inliers = fit(vec, ok)
+    size = np.abs(vec).max(1)
+    result = {
+        "diff": float(np.abs(img - prev_img).mean()),
+        "match": float(inliers.sum() / max(ok.sum(), 1)) if sol is not None else 0.0,
+        "objects": float((ok & ~inliers & (size > 0.5)).mean()),
+        "fixed": float((ok & ~inliers & (size < 0.2)).mean()),
+        "camera": None,
+    }
+    if sol is not None:
+        result["camera"] = [-sol[0] * RATE / W * 100, -sol[1] * RATE / H * 100,
+                            sol[2] * RATE * 100, float(np.degrees(sol[3])) * RATE]
+    return result
+
+
+def measure_all(src: Path, start: float, end: float) -> list[dict]:
+    out = []
+    prev = prev_blocks = None
+    for i, img in enumerate(frames(src, start, end)):
+        cur_blocks = blocks(img)
+        if prev is not None:
+            out.append({"t": start + (i - 0.5) / RATE, **measure(prev, img, prev_blocks, cur_blocks)})
+        prev, prev_blocks = img, cur_blocks
+    return out
+
+
+def _camera_label(pan_x: float, pan_y: float, zoom: float, rot: float) -> str:
+    parts = []
+    if abs(pan_x) >= 1.5:
+        parts.append("pan right" if pan_x > 0 else "pan left")
+    if abs(pan_y) >= 1.5:
+        parts.append("tilt down" if pan_y > 0 else "tilt up")
+    if abs(zoom) >= 1.5:
+        parts.append("zoom in" if zoom > 0 else "zoom out")
+    if abs(rot) >= 1:
+        parts.append("rotate cw" if rot > 0 else "rotate ccw")
+    return " + ".join(parts) or "static"
+
+
+CUT_DIFF, CUT_MATCH = 15, 0.2
+
+
+def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: list[dict]) -> list[float]:
+    fixed_while_moving = []
+    current = None
+    t = lo
+    while t < hi:
+        group = [p for p in pairs if t <= p["t"] < min(t + bucket, hi) and p["camera"] is not None]
+        label = _camera_label(*np.mean([p["camera"] for p in group], 0)) if group else "unknown"
+        if group and label != "static":
+            fixed_while_moving.append(float(np.mean([p["fixed"] for p in group])))
+        if current is None or current["camera"] != label:
+            current = {"start": round(t, 2), "end": None, "camera": label, "_pairs": []}
+            segments.append(current)
+        current["_pairs"] += group
+        t += bucket
+        current["end"] = round(min(t, hi), 2)
+    return fixed_while_moving
+
+
+def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float = 0.5) -> dict:
+    from ffmpeg_mcp.vision import window
+
+    start, end, _ = window(src, start, end)
+    pairs = measure_all(src, start, end)
+    cut_pairs = [p for p in pairs if p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH]
+    # report the cut at the first frame of the new shot
+    cuts = [round(p["t"] + 0.5 / RATE, 3) for p in cut_pairs]
+    bounds = [start, *cuts, end]
+    segments: list[dict] = []
+    fixed: list[float] = []
+    steady = [p for p in pairs if p not in cut_pairs]
+    for lo, hi in zip(bounds, bounds[1:]):
+        fixed += _segment(steady, lo, hi, bucket, segments)
+    segments = [s for s in segments if s["_pairs"] or s["end"] - s["start"] >= bucket]
+    for s in segments:
+        group = s.pop("_pairs")
+        s["objects_pct"] = round(float(np.mean([p["objects"] for p in group])) * 100) if group else None
+        if group and s["camera"] not in ("static", "unknown"):
+            pan_x, pan_y, zoom, rot = np.mean([p["camera"] for p in group], 0)
+            s["speed"] = {"pan_x": round(float(pan_x), 1), "pan_y": round(float(pan_y), 1),
+                          "zoom": round(float(zoom), 1), "rotate": round(float(rot), 1)}
+    overlay = float(np.median(fixed)) if fixed else 0.0
+    return {
+        "cuts": cuts,
+        "segments": segments,
+        "screen_fixed_overlay_pct": round(overlay * 100) if overlay >= 0.1 else None,
+        "note": ("speeds: pan/tilt in % of frame per second (camera direction), zoom in %/s, rotate in deg/s "
+                 "of picture content. Forward motion (driving, runner games) reads as zoom in. "
+                 "objects_pct = share of the frame moving independently of the camera. "
+                 "screen_fixed_overlay_pct = share of frame that stays put while the camera moves (HUD, UI, watermark). "
+                 "unknown = too little texture to tell."),
+    }

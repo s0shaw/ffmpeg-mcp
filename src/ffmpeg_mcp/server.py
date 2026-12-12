@@ -3,7 +3,7 @@ import json
 
 from mcp.server.mcpserver import Image, MCPServer
 
-from ffmpeg_mcp import ff, vision, workspace
+from ffmpeg_mcp import camera, ff, vision, workspace
 
 mcp = MCPServer(
     "ffmpeg-mcp",
@@ -76,22 +76,24 @@ def motion_sheet(workspace_name: str, mode: str = "diff", start: float = 0, end:
 
 
 @mcp.tool()
-def motion_profile(workspace_name: str, start: float = 0, end: float | None = None,
-                   interval: float = 0.5, path: str | None = None) -> dict:
-    """Motion amount over time as numbers: find action peaks, still parts to cut or speed up, and where to look closer."""
-    return vision.motion_profile(_source(workspace_name, path), start, end, interval)
+def motion_analysis(workspace_name: str, start: float = 0, end: float | None = None,
+                    path: str | None = None) -> dict:
+    """Read the whole video cheaply as numbers: hard cuts, camera moves (pan, tilt, zoom, rotate) with speeds,
+    how much of the frame moves on its own, and screen-fixed overlays. Use it first to plan, then look at images."""
+    return camera.analyze(_source(workspace_name, path), start, end)
 
 
 @mcp.tool()
-def scenes(workspace_name: str, threshold: float = 0.3, min_length: float = 0.5,
-           cols: int = 4, path: str | None = None) -> list:
-    """Detect hard cuts. Returns scene list plus an image of each scene's first frame (up to 24).
-    Lower threshold (0.1-0.2) catches softer changes; higher (0.4+) only hard cuts.
-    Fast pans and head turns in screen/VR/game recordings can register as cuts: check the image."""
+def scenes(workspace_name: str, cols: int = 4, path: str | None = None) -> list:
+    """Scenes between hard cuts, plus one image per scene taken just after it starts (up to 24).
+    Camera pans and head turns are not counted as cuts."""
     ws = workspace.get(workspace_name)
     src = _source(workspace_name, path)
+    duration = ff.probe(src)["duration"]
+    bounds = [0.0, *camera.analyze(src)["cuts"], duration]
+    scene_list = [{"start": a, "end": b, "duration": round(b - a, 2)} for a, b in zip(bounds, bounds[1:])]
     out = workspace.new_file(workspace_name, "analysis", "scenes.jpg")
-    return _with_image(vision.scene_sheet(src, out, vision.scenes(src, threshold, min_length), cols), ws)
+    return _with_image(vision.scene_sheet(src, out, scene_list, cols), ws)
 
 
 def main() -> None:
