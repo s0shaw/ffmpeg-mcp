@@ -63,6 +63,24 @@ def contact_sheet(workspace_name: str, start: float = 0, end: float | None = Non
     return _with_image(vision.contact_sheet(_source(workspace_name, path), out, start, end, cols, rows), ws)
 
 
+@mcp.tool()
+def motion_sheet(workspace_name: str, mode: str = "diff", start: float = 0, end: float | None = None,
+                 cols: int = 4, rows: int = 4, path: str | None = None) -> list:
+    """See movement as an image grid. Each cell summarizes the motion since the previous cell.
+    diff: only moving pixels, bright = more motion (best for what moves and where).
+    trail: long-exposure blur showing paths. vectors: codec motion arrows (direction; noisy on flat areas)."""
+    ws = workspace.get(workspace_name)
+    out = workspace.new_file(workspace_name, "analysis", f"motion_{mode}_{_span(start, end)}.jpg")
+    return _with_image(vision.motion_sheet(_source(workspace_name, path), out, mode, start, end, cols, rows), ws)
+
+
+@mcp.tool()
+def motion_profile(workspace_name: str, start: float = 0, end: float | None = None,
+                   interval: float = 0.5, path: str | None = None) -> dict:
+    """Motion amount over time as numbers: find action peaks, still parts to cut or speed up, and where to look closer."""
+    return vision.motion_profile(_source(workspace_name, path), start, end, interval)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="ffmpeg-mcp")
     parser.add_argument("--http", action="store_true", help="serve streamable HTTP instead of stdio")
