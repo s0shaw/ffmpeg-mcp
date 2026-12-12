@@ -2,7 +2,7 @@ import argparse
 
 from mcp.server.mcpserver import MCPServer
 
-from ffmpeg_mcp import workspace
+from ffmpeg_mcp import ff, workspace
 
 mcp = MCPServer(
     "ffmpeg-mcp",
@@ -31,6 +31,12 @@ def workspace_list() -> list[str]:
 def workspace_files(workspace_name: str) -> dict:
     """List files in a workspace's source, analysis and output folders."""
     return {"path": str(workspace.get(workspace_name)), "files": workspace.files(workspace_name)}
+
+
+@mcp.tool()
+def probe(workspace_name: str, path: str | None = None) -> dict:
+    """Duration, resolution, fps, codecs and rotation of a video. path is workspace-relative; defaults to the source video."""
+    return ff.probe(workspace.resolve(workspace_name, path or workspace.main_source(workspace_name)))
 
 
 def main() -> None:
