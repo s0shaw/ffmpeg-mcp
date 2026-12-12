@@ -23,3 +23,11 @@ def test_motion_profile_finds_still_half(ws):
     still = [m for t, m in profile["curve"] if t >= 4]
     assert min(moving) > 1 and max(still) < 0.3
     assert profile["peaks"][0][0] < 4
+
+
+def test_scenes(ws):
+    src = workspace.resolve(ws, workspace.main_source(ws))
+    found = vision.scenes(src)
+    assert [round(s["start"]) for s in found] == [0, 3]
+    out = workspace.new_file(ws, "analysis", "scenes.jpg")
+    assert vision.scene_sheet(src, out, found)["shown"] == 2 and out.stat().st_size > 0
