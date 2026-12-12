@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ffmpeg_mcp import ff
+from ffmpeg_mcp import camera, ff
 
 # max_fps caps the source rate; bitrates are ceilings for a quality-targeted (CRF) encode
 PRESETS = {
@@ -19,11 +19,11 @@ PRESETS = {
     "square": {"size": (1080, 1080), "max_fps": 30, "video_k": (8000, 8000), "audio_k": 192,
                "about": "Instagram/Facebook/LinkedIn feed, 1:1"},
 }
-FRAMINGS = ("auto", "blur", "crop", "fit")
+FRAMINGS = ("auto", "blur", "crop", "fit", "smart")
 
 
-def _framing_filter(framing: str, w: int, h: int, focus_x: float, focus_y: float) -> str:
-    if framing == "crop":
+def _framing_filter(framing: str, w: int, h: int, focus_x: float | str, focus_y: float) -> str:
+    if framing in ("crop", "smart"):
         return (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
                 f"crop={w}:{h}:x='(iw-{w})*{focus_x}':y='(ih-{h})*{focus_y}'")
     if framing == "fit":
@@ -50,6 +50,13 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
     if framing == "auto":
         mismatch = abs((video["width"] / video["height"]) / (w / h) - 1)
         framing = "crop" if mismatch < 0.05 else "blur"
+    track = None
+    if framing == "smart":
+        width_fraction = (w / h) / (video["width"] / video["height"])
+        if width_fraction >= 1:
+            raise ValueError("smart framing follows motion sideways; the source must be wider than the target")
+        track = camera.focus_track(src, width_fraction)
+        focus_x = camera.focus_expression(track)
     fps = min(video["fps"] or 30, p["max_fps"])
     high_rate = fps > 30
     maxrate = p["video_k"][1 if high_rate else 0]
@@ -69,4 +76,7 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
         warnings.append(f"{preset} allows up to {p['max_seconds']}s; this is {info['duration']:.0f}s")
     if info["audio"] is None:
         warnings.append("no audio track")
-    return {"file": out, "preset": preset, "framing": framing, "fps": fps, "warnings": warnings}
+    result = {"file": out, "preset": preset, "framing": framing, "fps": fps, "warnings": warnings}
+    if track:
+        result["focus_track"] = track
+    return result

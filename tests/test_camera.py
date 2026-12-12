@@ -66,3 +66,10 @@ def test_focus_follows_motion(tmp_path):
     expr = camera.focus_expression(shots)
     assert expr.startswith("if(lt(t,") and expr.count("if(") == len(shots) - 1
 
+
+def test_smart_export(media):
+    from ffmpeg_mcp import ff, presets
+    out = media[0].with_name("smart.mp4")
+    result = presets.export(media[0], out, "shorts", framing="smart")
+    assert result["framing"] == "smart" and result["focus_track"]
+    assert (ff.probe(out)["video"]["width"], ff.probe(out)["video"]["height"]) == (1080, 1920)
