@@ -2,6 +2,7 @@
 name = "ffmpeg-mcp"
 version = "0.1.0"
 description = "MCP server that lets LLMs see and edit video with ffmpeg"
+license = "MIT"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
