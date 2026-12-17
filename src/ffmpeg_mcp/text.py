@@ -9,7 +9,7 @@ from ffmpeg_mcp import ff
 # PP-OCRv3 text detector from opencv_zoo, Apache-2.0 (models/LICENSE-ppocr)
 MODEL = Path(__file__).parent / "models" / "text_detection_en_ppocrv3_2023may_int8.onnx"
 WIDTH = 640
-RATE = 1
+RATE = 2
 
 
 def detect(src: Path, start: float, end: float) -> list[tuple[float, list[tuple[float, float, float, float]]]]:
@@ -46,7 +46,7 @@ def detect(src: Path, start: float, end: float) -> list[tuple[float, list[tuple[
     return found
 
 
-EDGE = 0.01
+EDGE = 0.005
 CAPTION_CENTER, CAPTION_WIDTH, CAPTION_DRIFT = 0.1, 0.12, 0.03
 
 
@@ -76,15 +76,17 @@ def captions(found: list) -> list[tuple[float, list]]:
     rows = [[b for b in lines(boxes) if _caption_like(b)] for _, boxes in found]
     kept = []
     for i, (t, _) in enumerate(found):
-        near = [b for j in (i - 1, i + 1) if 0 <= j < len(rows) for b in rows[j]]
+        # two samples each way: the detector sometimes misses a lyric over a busy background for one sample
+        near = [b for j in (i - 2, i - 1, i + 1, i + 2) if 0 <= j < len(rows) for b in rows[j]]
         kept.append((t, [b for b in rows[i]
                          if any(abs((b[1] + b[3]) / 2 - (n[1] + n[3]) / 2) <= CAPTION_DRIFT for n in near)]))
     return kept
 
 
 def cut_by(boxes: list[tuple[float, float, float, float]], x0: float, x1: float, y0: float = 0, y1: float = 1) -> bool:
-    """True when a crop edge runs through a text box. Text wholly outside (corner watermarks) does not count."""
+    """True when a crop edge runs through or grazes a text box. Text wholly outside (corner watermarks) does not
+    count. Detector boxes hug the glyphs, so an edge within EDGE of a box already clips letters."""
     def crosses(lo, hi, edge):
-        return lo + EDGE < edge < hi - EDGE
+        return 0 < edge < 1 and lo - EDGE < edge < hi + EDGE
     return any(crosses(bx0, bx1, x0) or crosses(bx0, bx1, x1) or crosses(by0, by1, y0) or crosses(by0, by1, y1)
                for bx0, by0, bx1, by1 in boxes)

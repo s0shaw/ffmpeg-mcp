@@ -8,6 +8,7 @@ def test_cut_by_ignores_text_wholly_outside():
     assert text.cut_by([caption], 0.34, 0.66)
     assert not text.cut_by([corner], 0.34, 0.66)
     assert not text.cut_by([caption], 0.0, 1.0)
+    assert text.cut_by([(0.34, 0.47, 0.65, 0.53)], 0.342, 0.658)  # sy lyric grazing a 9:16 crop
 
 
 def test_captions_need_center_and_steady_height():
