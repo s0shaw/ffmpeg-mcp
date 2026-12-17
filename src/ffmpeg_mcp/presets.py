@@ -60,8 +60,9 @@ def _cut_text(src: Path, track: list[dict] | None, focus_x: float, focus_y: floa
 
 
 def export(src: Path, out: Path, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,
-           blur_zoom: float = 1) -> dict:
-    """blur_zoom enlarges the sharp picture inside blur framing (1-2), trimming its sides at focus_x/focus_y."""
+           blur_zoom: float = 1, overlay: str = "") -> dict:
+    """blur_zoom enlarges the sharp picture inside blur framing (1-2), trimming its sides at focus_x/focus_y.
+    overlay is a filter (such as drawtext) applied after framing."""
     if preset not in PRESETS:
         raise ValueError(f"preset must be one of {list(PRESETS)}")
     if framing not in FRAMINGS:
@@ -94,7 +95,7 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto", focus_x: fl
     high_rate = fps > 30
     maxrate = p["video_k"][1 if high_rate else 0]
     framed = _framing_filter(framing, w, h, focus_x, focus_y, blur_zoom)
-    vf = f"[0:v]{unboxed}{framed},fps={fps},format=yuv420p[v]"
+    vf = f"[0:v]{unboxed}{framed},{overlay + ',' if overlay else ''}fps={fps},format=yuv420p[v]"
     ff.run([
         "-i", str(src), "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-crf", "19",

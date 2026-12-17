@@ -178,14 +178,23 @@ def crop(workspace_name: str, x: int, y: int, width: int, height: int,
     "inside long shots; "
     "returns focus_track so you can check it against motion_sheet), auto (crop if ratios differ by under 10%, else blur). "
     "crop and smart warn when the crop cuts through subtitles or lyrics. blur_zoom (1-2) enlarges the sharp "
-    "picture in blur framing, trimming its sides at focus_x. Check warnings and look at the result."
+    "picture in blur framing, trimming its sides at focus_x. text burns a title onto the final frame in the same "
+    "encode (text_position, text_size as a fraction of height, text_start/text_end in seconds), placed after "
+    "framing so the crop cannot cut it. Check warnings and look at the result."
 ))
 def export(workspace_name: str, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,
-           blur_zoom: float = 1, path: str | None = None, output_name: str | None = None) -> dict:
+           blur_zoom: float = 1, text: str | None = None, text_position: str = "top", text_size: float = 0.07,
+           text_start: float = 0, text_end: float | None = None,
+           path: str | None = None, output_name: str | None = None) -> dict:
     ws = workspace.get(workspace_name)
     out = _output(workspace_name, output_name or preset)
+    overlay = ""
+    if text:
+        text_file = workspace.new_file(workspace_name, "analysis", "text.txt")
+        text_file.write_text(text, encoding="utf-8")
+        overlay = edit.drawtext(text_file, text_start, text_end, text_position, text_size)
     return _result(presets.export(_source(workspace_name, path), out, preset, framing, focus_x, focus_y,
-                                  blur_zoom), ws)
+                                  blur_zoom, overlay), ws)
 
 
 @mcp.tool(description=(
