@@ -1,9 +1,10 @@
+import subprocess
 from pathlib import Path
 
 from ffmpeg_mcp import ff, fonts
 
 SHEET_WIDTH = 1536
-MOTION_MODES = ("diff", "trail", "vectors")
+MOTION_MODES = ("stable", "diff", "trail", "vectors")
 LABEL_MAX = 28
 LABEL_BAND = LABEL_MAX + 12
 
@@ -53,12 +54,42 @@ def contact_sheet(src: Path, out: Path, start: float = 0, end: float | None = No
             "every_seconds": round(span / (cols * rows), 3)}
 
 
-def motion_sheet(src: Path, out: Path, mode: str = "diff", start: float = 0, end: float | None = None,
+def _stable_sheet(src: Path, out: Path, start: float, end: float, cols: int, rows: int) -> list[float]:
+    from ffmpeg_mcp import camera
+
+    video = ff.probe(src)["video"]
+    box = ff.content_box(src)
+    w, h = box[:2] if box else (video["width"], video["height"])
+    cell = cell_width(src, cols, rows)
+    height = max(2, round(cell * h / w / 2) * 2)
+    images, unreadable = camera.stable_diff(src, start, end, cols * rows, cell, height)
+    span = end - start
+    proc = subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{cell}x{height}",
+         "-r", f"{cols * rows}/{span}", "-i", "-",
+         "-vf", f"format=yuv420p,{timestamp(start, cell)},tile={cols}x{rows}", "-frames:v", "1", "-q:v", "3",
+         "-y", str(out)],
+        input=b"".join(i.tobytes() for i in images), capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise ff.FFmpegError(proc.stderr.decode(errors="replace").strip()[-2000:])
+    return [round(start + k * span / (cols * rows), 3) for k in unreadable]
+
+
+def motion_sheet(src: Path, out: Path, mode: str = "stable", start: float = 0, end: float | None = None,
                  cols: int = 4, rows: int = 4) -> dict:
     if mode not in MOTION_MODES:
         raise ValueError(f"mode must be one of {MOTION_MODES}")
     start, end, info = window(src, start, end)
     span = end - start
+    if mode == "stable":
+        unreadable = _stable_sheet(src, out, start, end, cols, rows)
+        result = {"image": out, "mode": mode, "start": start, "end": end, "frames": cols * rows,
+                  "every_seconds": round(span / (cols * rows), 3)}
+        if unreadable:
+            result["gray_cells"] = unreadable
+            result["gray_means"] = "camera moved too fast or the shot changed: motion could not be separated"
+        return result
     # each cell accumulates the frames since the previous cell
     frames = max(2, min(1024, round((info["video"]["fps"] or 30) * span / (cols * rows))))
     prefix, input_args = {

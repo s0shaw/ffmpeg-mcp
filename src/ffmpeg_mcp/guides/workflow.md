@@ -7,7 +7,7 @@ Applies to every video type. You cannot watch video; these tools are your eyes.
 2. `motion_analysis` on the whole video: cuts, camera moves, how much moves on its own (`objects_pct`),
    screen-fixed overlays. Treat it as the map.
 3. `contact_sheet` of the whole video, then zoom in: a contact sheet of a 5-10 s range shows detail.
-4. `motion_sheet` (diff) where you need to know what moves and where.
+4. `motion_sheet` where you need to know what moves and where (the default `stable` mode takes camera motion out).
 5. `scenes` when the video has cuts.
 
 ## 2. Plan

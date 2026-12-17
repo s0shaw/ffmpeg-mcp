@@ -1,5 +1,6 @@
 import subprocess
 
+import numpy as np
 import pytest
 
 from ffmpeg_mcp import camera, workspace
@@ -130,3 +131,12 @@ def test_face_detector_loads(media):
     from ffmpeg_mcp import faces
     found = faces.detect(media[0], 0, 1)
     assert len(found) == 2 and all(isinstance(f, list) for _, f in found)
+
+
+def test_stable_diff_takes_camera_motion_out(media):
+    """A pure pan lights up the raw difference but stays dark once the camera is taken out."""
+    images, unreadable = camera.stable_diff(media[0], 0, 2.5, 2, 320, 180)
+    assert unreadable == [] and max(float(i.mean()) for i in images) < 25
+    frames = list(camera._gray(media[0], 0, 2.5, 320, 180))
+    raw = [float(np.abs(a - b).mean()) for a, b in zip(frames, frames[1:])]
+    assert sum(raw) / len(raw) > 5
