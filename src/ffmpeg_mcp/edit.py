@@ -76,17 +76,22 @@ def cut(segments: list[dict], out: Path) -> dict:
     return {"file": out, "duration": round(total, 3), "size": f"{width}x{height}", "audio": with_audio}
 
 
-def add_text(src: Path, out: Path, text_file: Path, start: float = 0, end: float | None = None,
-             position: str = "bottom", size: float = 0.06, color: str = "white", box: bool = True) -> dict:
-    """size is a fraction of video height."""
+def drawtext(text_file: Path, start: float = 0, end: float | None = None, position: str = "bottom",
+             size: float = 0.06, color: str = "white", box: bool = True) -> str:
+    """drawtext filter; size is a fraction of video height."""
     if position not in POSITIONS:
         raise ValueError(f"position must be one of {list(POSITIONS)}")
     x, y = POSITIONS[position]
     enable = f"between(t,{start},{end})" if end is not None else f"gte(t,{start})"
     textfile = str(text_file).replace("\\", "/").replace(":", "\\:")
-    draw = (f"drawtext=fontfile='{fonts.font_file()}':textfile='{textfile}':expansion=none:x={x}:y={y}"
+    return (f"drawtext=fontfile='{fonts.font_file()}':textfile='{textfile}':expansion=none:x={x}:y={y}"
             f":fontsize=h*{size}:fontcolor={color}:enable='{enable}'"
             + (":box=1:boxcolor=black@0.5:boxborderw=12" if box else ":borderw=3:bordercolor=black"))
+
+
+def add_text(src: Path, out: Path, text_file: Path, start: float = 0, end: float | None = None,
+             position: str = "bottom", size: float = 0.06, color: str = "white", box: bool = True) -> dict:
+    draw = drawtext(text_file, start, end, position, size, color, box)
     ff.run(["-i", str(src), "-vf", draw, "-map", "0:v", "-map", "0:a?", *ENCODE, "-y", str(out)])
     return {"file": out}
 
