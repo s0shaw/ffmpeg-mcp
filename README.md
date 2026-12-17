@@ -21,7 +21,11 @@ Editing guides per video type are served by the `guide` tool and as MCP prompts.
 ## Requirements
 
 - ffmpeg and ffprobe on `PATH`
-- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
+- [uv](https://docs.astral.sh/uv/) (it fetches Python 3.11+ if needed)
+
+No clone is needed: MCP clients can start the server straight from GitHub with
+`uvx --from git+https://github.com/s0shaw/ffmpeg-mcp ffmpeg-mcp`. The first start downloads and builds it.
+To work on the code instead:
 
 ```sh
 git clone https://github.com/s0shaw/ffmpeg-mcp ffmpeg_mcp
@@ -41,8 +45,6 @@ a workspace and never overwrite files.
 
 ## Clients
 
-Replace `/path/to/ffmpeg_mcp` with the clone location (use forward slashes on Windows).
-
 ### Claude Desktop
 
 `claude_desktop_config.json` (Windows: `%APPDATA%\Claude\`, macOS: `~/Library/Application Support/Claude/`):
@@ -51,8 +53,8 @@ Replace `/path/to/ffmpeg_mcp` with the clone location (use forward slashes on Wi
 {
   "mcpServers": {
     "ffmpeg": {
-      "command": "uv",
-      "args": ["--directory", "/path/to/ffmpeg_mcp", "run", "ffmpeg-mcp"],
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/s0shaw/ffmpeg-mcp", "ffmpeg-mcp"],
       "env": { "FFMPEG_MCP_ROOT": "/path/to/workspaces" }
     }
   }
@@ -62,7 +64,7 @@ Replace `/path/to/ffmpeg_mcp` with the clone location (use forward slashes on Wi
 ### Claude Code
 
 ```sh
-claude mcp add ffmpeg -e FFMPEG_MCP_ROOT=/path/to/workspaces -- uv --directory /path/to/ffmpeg_mcp run ffmpeg-mcp
+claude mcp add ffmpeg -e FFMPEG_MCP_ROOT=/path/to/workspaces -- uvx --from git+https://github.com/s0shaw/ffmpeg-mcp ffmpeg-mcp
 ```
 
 ### Gemini CLI
@@ -73,13 +75,16 @@ claude mcp add ffmpeg -e FFMPEG_MCP_ROOT=/path/to/workspaces -- uv --directory /
 {
   "mcpServers": {
     "ffmpeg": {
-      "command": "uv",
-      "args": ["--directory", "/path/to/ffmpeg_mcp", "run", "ffmpeg-mcp"],
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/s0shaw/ffmpeg-mcp", "ffmpeg-mcp"],
       "env": { "FFMPEG_MCP_ROOT": "/path/to/workspaces" }
     }
   }
 }
 ```
+
+From a clone, use `"command": "uv"` with `"args": ["--directory", "/path/to/ffmpeg_mcp", "run", "ffmpeg-mcp"]`
+(forward slashes on Windows). Use forward slashes in `FFMPEG_MCP_ROOT` too.
 
 ### ChatGPT and other remote clients
 
@@ -88,7 +93,7 @@ ChatGPT connects to MCP servers over HTTPS from the internet, so the server runs
 1. Start a tunnel and note its host name, for example with cloudflared:
    `cloudflared tunnel --url http://localhost:8000` prints `https://<name>.trycloudflare.com`.
 2. Start the server with that host:
-   `uv run ffmpeg-mcp --http --port 8000 --public-host <name>.trycloudflare.com`
+   `uvx --from git+https://github.com/s0shaw/ffmpeg-mcp ffmpeg-mcp --http --port 8000 --public-host <name>.trycloudflare.com`
 3. The server prints its public endpoint with a random path, `https://<name>.trycloudflare.com/mcp-<secret>`.
    Add it in ChatGPT as a custom MCP connector (developer mode) with no authentication.
 
