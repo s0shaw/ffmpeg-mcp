@@ -9,7 +9,7 @@ from mcp.server.mcpserver.prompts import Prompt
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, Field
 
-from ffmpeg_mcp import camera, edit, ff, guides, presets, vision, workspace
+from ffmpeg_mcp import audio, camera, edit, ff, guides, presets, vision, workspace
 
 mcp = MCPServer(
     "ffmpeg-mcp",
@@ -89,6 +89,22 @@ def motion_analysis(workspace_name: str, start: float = 0, end: float | None = N
     """Read the whole video cheaply as numbers: hard cuts, camera moves (pan, tilt, zoom, rotate) with speeds,
     how much of the frame moves on its own, screen-fixed overlays, and still (frozen or paused) ranges. Use it first to plan, then look at images."""
     return camera.analyze(_source(workspace_name, path), start, end)
+
+
+@mcp.tool()
+def audio_analysis(workspace_name: str, start: float = 0, end: float | None = None, path: str | None = None) -> dict:
+    """Read the soundtrack as numbers: silences, quiet points (gaps between words, phrases, beats) and accents
+    (beats, hits, a voice starting), plus a loudness curve. Use it to place cuts so they don't land mid-word,
+    and on the beat for music edits. No speech recognition."""
+    return audio.analyze(_source(workspace_name, path), start, end)
+
+
+@mcp.tool()
+def waveform(workspace_name: str, start: float = 0, end: float | None = None, path: str | None = None) -> list:
+    """Image of the soundtrack's waveform with time labels: where it is loud, quiet or silent."""
+    ws = workspace.get(workspace_name)
+    out = workspace.new_file(workspace_name, "analysis", f"waveform_{_span(start, end)}.jpg")
+    return _with_image(audio.waveform(_source(workspace_name, path), out, start, end), ws)
 
 
 @mcp.tool()

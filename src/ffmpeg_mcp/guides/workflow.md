@@ -9,6 +9,7 @@ Applies to every video type. You cannot watch video; these tools are your eyes.
 3. `contact_sheet` of the whole video, then zoom in: a contact sheet of a 5-10 s range shows detail.
 4. `motion_sheet` where you need to know what moves and where (the default `stable` mode takes camera motion out).
 5. `scenes` when the video has cuts.
+6. `audio_analysis` when there is sound: silences, quiet points and accents. `waveform` to see it.
 
 ## 2. Plan
 Write the plan before rendering: an ordered list of segments with start, end, speed and the reason for each.
@@ -34,3 +35,5 @@ Say what the viewer should get from the edit and how long it should be.
 - A `still` range right before the end or a cut is often a frozen or broken frame: trim it off.
 - Speed up 2-4x for necessary but slow parts; above 8x reads as a skip, so cut instead.
 - Avoid cutting during a camera move; let the move finish or start the segment after it.
+- With speech, put segment edges on `silences` or `quiet_points`, never mid-word.
+- With music, put cuts on `accents`; a segment that ends mid-phrase sounds chopped.

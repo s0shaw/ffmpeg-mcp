@@ -14,7 +14,7 @@ Platform presets handle the encoding details; per-video-type guides handle the c
 - One workspace per video: `<root>/<name>/{source,analysis,output}`. Tools only take
   workspace-relative paths; nothing escapes the workspace, nothing is overwritten.
 - Images go back as MCP image content plus their file path.
-- No audio or speech analysis in v1.
+- Audio is read without models: silences, dips, accents, loudness, waveform. No speech recognition yet.
 
 ## Roadmap
 
@@ -33,4 +33,6 @@ Each item is a `feat/*` branch merged into `main` with atomic commits.
 9. `feat/guides`: video-type guides: screencast/tutorial, gaming highlight, visual montage.
 10. `feat/clients`: setup docs for each client.
 
-Later: camera-compensated diff images, audio (silence, loudness, waveform), transcription, beat sync.
+Done after v1: camera-compensated motion sheets, caption detection for crops, audio analysis.
+
+Later: transcription, beat tracking with tempo.
