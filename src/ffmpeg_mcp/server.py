@@ -70,11 +70,13 @@ def contact_sheet(workspace_name: str, start: float = 0, end: float | None = Non
 
 
 @mcp.tool()
-def motion_sheet(workspace_name: str, mode: str = "diff", start: float = 0, end: float | None = None,
+def motion_sheet(workspace_name: str, mode: str = "stable", start: float = 0, end: float | None = None,
                  cols: int = 4, rows: int = 4, path: str | None = None) -> list:
-    """See movement as an image grid. Each cell summarizes the motion since the previous cell.
-    diff: only moving pixels, bright = more motion (best for what moves and where). Static overlays stay dark.
-    If the whole frame lights up, the camera is panning/zooming rather than an object moving.
+    """See movement as an image grid, bright = more motion.
+    stable (default): what moves on its own, with the camera's pan, tilt, zoom and rotation taken out, so it
+    works on handheld and moving shots. Each cell covers the time until the next cell; gray cells could not
+    be read (camera too fast).
+    diff: raw frame difference since the previous cell; on a moving camera the whole frame lights up.
     trail: long-exposure blur showing paths. vectors: codec motion arrows (direction; noisy on flat areas)."""
     ws = workspace.get(workspace_name)
     out = workspace.new_file(workspace_name, "analysis", f"motion_{mode}_{_span(start, end)}.jpg")

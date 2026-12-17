@@ -14,7 +14,8 @@ def test_motion_sheets(ws):
     for mode in vision.MOTION_MODES:
         out = workspace.new_file(ws, "analysis", f"{mode}.jpg")
         info = vision.motion_sheet(src, out, mode, cols=2, rows=2)
-        assert out.stat().st_size > 0 and info["window_frames"] == 45
+        assert out.stat().st_size > 0 and info["frames"] == 4
+        assert mode == "stable" or info["window_frames"] == 45
 
 
 def test_scene_sheet(ws):

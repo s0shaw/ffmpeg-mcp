@@ -119,6 +119,7 @@ def measure(prev_img, img, prev_blocks, cur_blocks) -> dict:
         "fixed": float((ok & ~inliers & (size < 0.2)).mean()),
         "object_columns": np.bincount(COLUMN, weights=(ok & ~inliers & (size > 0.5)) * size, minlength=len(COLUMN_X)),
         "camera": None,
+        "sol": sol,
     }
     if sol is not None:
         result["camera"] = [-sol[0] * RATE / W * 100, -sol[1] * RATE / H * 100,
@@ -382,3 +383,69 @@ def focus_expression(shots: list[dict]) -> str:
     for (_, value), (t1, _) in zip(reversed(pieces[:-1]), reversed(pieces[1:])):
         expr = f"if(lt(t,{t1}),{value},{expr})"
     return expr
+
+
+def _gray(src: Path, start: float, end: float, width: int, height: int):
+    """Grayscale frames at RATE fps and width x height, inside any black bars."""
+    box = ff.content_box(src)
+    unboxed = f"crop={box[0]}:{box[1]}:{box[2]}:{box[3]}," if box else ""
+    proc = subprocess.Popen(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-t", str(end - start), "-i", str(src),
+         "-an", "-vf", f"{unboxed}fps={RATE},scale={width}:{height}:flags=area,format=gray", "-f", "rawvideo", "-"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    size = width * height
+    while len(chunk := proc.stdout.read(size)) == size:
+        yield np.frombuffer(chunk, np.uint8).reshape(height, width).astype(np.float32)
+    proc.wait()
+
+
+def _undo_camera(sol: np.ndarray, width: int, height: int) -> np.ndarray:
+    """Affine map that moves the previous frame onto the current one, at width x height."""
+    tx, ty, zoom, rot = sol
+    sx, sy = width / W, height / H
+    a = np.array([[1 + zoom, -rot * sx / sy], [rot * sy / sx, 1 + zoom]], np.float32)
+    center = np.array([width / 2, height / 2], np.float32)
+    shift = np.array([tx * sx, ty * sy], np.float32) + center - a @ center
+    return np.hstack([a, shift[:, None]])
+
+
+STABLE_MATCH = 0.3
+
+
+UNREADABLE_GRAY = 64
+
+
+def stable_diff(src: Path, start: float, end: float, cells: int, width: int, height: int):
+    """One image per cell: pixels that moved on their own until the next cell, with the camera's own
+    pan, tilt, zoom and rotation taken out. Cuts and unreadable frames are skipped; a cell with no readable
+    frame is plain gray. Returns (images, indexes of gray cells)."""
+    import cv2
+
+    sums = np.zeros((cells, height, width), np.float32)
+    counts = np.zeros(cells)
+    span = end - start
+    prev = prev_small = prev_blocks = None
+    for i, img in enumerate(_gray(src, start, end, width, height)):
+        small = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA)
+        cur_blocks = blocks(small)
+        if prev is not None:
+            p = measure(prev_small, small, prev_blocks, cur_blocks)
+            if p["sol"] is not None and p["match"] >= STABLE_MATCH and not _broken(p):
+                aligned = cv2.warpAffine(prev, _undo_camera(p["sol"], width, height), (width, height),
+                                         borderMode=cv2.BORDER_CONSTANT, borderValue=-1)
+                # a pixel only counts as moved if no neighbor within a pixel matches: hides edge shimmer
+                # left by subpixel misalignment and parallax
+                kernel = np.ones((3, 3), np.uint8)
+                diff = np.maximum(img - cv2.dilate(aligned, kernel), 0) + np.maximum(cv2.erode(aligned, kernel) - img, 0)
+                diff[cv2.erode(aligned, kernel) < 0] = 0
+                cell = min(cells - 1, int((i - 0.5) / RATE / span * cells))
+                sums[cell] += diff
+                counts[cell] += 1
+        prev, prev_small, prev_blocks = img, small, cur_blocks
+    mean = sums / np.maximum(counts, 1)[:, None, None]
+    images = [np.clip(255 * (np.clip(m * 4, 0, 255) / 255) ** 0.6, 0, 255).astype(np.uint8) for m in mean]
+    unreadable = [k for k in range(cells) if not counts[k]]
+    for k in unreadable:
+        images[k][:] = UNREADABLE_GRAY
+    return images, unreadable

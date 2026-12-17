@@ -5,7 +5,7 @@ Software walkthroughs, dev and VR/simulator captures, slides with a cursor.
 ## Find the content
 - `motion_analysis`: camera is usually static; `objects_pct` is the cursor, typing and UI changes.
   VR or 3D captures show camera moves when the user turns their head.
-- `motion_sheet` diff shows the cursor path and which panel changed. Static panels stay dark.
+- `motion_sheet` shows the cursor path and which panel changed. Static panels stay dark.
 - `contact_sheet` zoomed into 5-10 s ranges to read the UI text.
 
 ## Tighten
