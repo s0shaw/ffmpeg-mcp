@@ -79,6 +79,13 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
         warnings.append(f"{preset} allows up to {p['max_seconds']}s; this is {info['duration']:.0f}s")
     if info["audio"] is None:
         warnings.append("no audio track")
+    if track:
+        def spans(shots):
+            return ", ".join(f"{s['start']}-{s['end']}s" for s in shots)
+        if outside := [s for s in track if s.get("people_outside")]:
+            warnings.append(f"people don't all fit the crop at {spans(outside)}; check them, or use blur framing")
+        if by_motion := [s for s in track if s["aim"] == "motion"]:
+            warnings.append(f"no faces found at {spans(by_motion)}, so the crop follows motion there; check those shots")
     result = {"file": out, "preset": preset, "framing": framing, "fps": fps, "warnings": warnings}
     if box:
         result["removed_black_bars"] = f"kept {box[0]}x{box[1]} at {box[2]},{box[3]}"

@@ -280,9 +280,15 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
 
 
 MIN_FOCUS_ENERGY = 8
-FOCUS_WINDOW = 3.0
+FOCUS_WINDOW = 1.5
 MIN_FOCUS_MOVE = 0.15
-FOCUS_PAN = 1.0
+FOCUS_PAN = 0.75
+FACE_SHARE = 0.25  # faces in at least this share of sampled frames steer the crop
+OUTSIDE_SHARE = 0.3  # warn when this much face area falls outside the crop
+
+
+def _to_focus(center: float, width_fraction: float) -> float:
+    return round((center - width_fraction / 2) / (1 - width_fraction), 3)
 
 
 def _best_focus(group: list[dict], width_fraction: float) -> float | None:
@@ -295,36 +301,67 @@ def _best_focus(group: list[dict], width_fraction: float) -> float | None:
     inside = np.abs(COLUMN_X[None, :] - centers[:, None]) <= width_fraction / 2
     scores = inside @ energy
     best = centers[scores == scores.max()]
-    center = float(best[np.argmin(np.abs(best - 0.5))])
-    return round((center - width_fraction / 2) / (1 - width_fraction), 3)
+    return _to_focus(float(best[np.argmin(np.abs(best - 0.5))]), width_fraction)
+
+
+def _face_focus(samples: list, width_fraction: float) -> tuple[float, bool] | None:
+    """Crop that holds the most face area (bigger faces matter more), and whether much of it is left out."""
+    if not samples or sum(1 for _, found in samples if found) < FACE_SHARE * len(samples):
+        return None
+    xs, ws = np.array([[x, w] for _, found in samples for x, w in found]).T
+    weight = ws ** 2
+    centers = np.linspace(width_fraction / 2, 1 - width_fraction / 2, 41)
+    inside = np.abs(xs[None, :] - centers[:, None]) <= (width_fraction - ws[None, :]) / 2
+    scores = inside @ weight
+    best = centers[scores == scores.max()]
+    held = inside[np.flatnonzero(scores == scores.max())[0]]
+    target = float(np.average(xs[held], weights=weight[held])) if held.any() else float(np.average(xs, weights=weight))
+    center = float(best[np.argmin(np.abs(best - target))])
+    return _to_focus(center, width_fraction), scores.max() < (1 - OUTSIDE_SHARE) * weight.sum()
 
 
 def focus_track(src: Path, width_fraction: float) -> list[dict]:
-    """Horizontal crop position over time (0 = left edge, 1 = right edge) that keeps independent motion
-    inside a window width_fraction of the frame wide. Each key holds from its time until the next key;
-    shots without clear motion stay centered."""
+    """Horizontal crop position over time (0 = left edge, 1 = right edge), width_fraction of the frame wide.
+    Aims at faces when there are any, otherwise at independent motion; shots with neither stay centered.
+    Each key holds from its time until the next key. people_outside marks shots whose faces don't fit."""
+    from ffmpeg_mcp import faces
     from ffmpeg_mcp.vision import window
 
     start, end, _ = window(src, 0, None)
     pairs = [p for p in measure_all(src, start, end)]
+    found = faces.detect(src, start, end)
     cuts = [p["t"] + 0.5 / RATE for p in _cuts(pairs)]
     usable = [p for p in pairs if p["match"] >= 0.5]  # skip fades and blur where the camera model breaks down
     bounds = [start, *cuts, end]
     shots = []
     for lo, hi in zip(bounds, bounds[1:]):
         in_shot = [p for p in usable if lo <= p["t"] < hi]
-        shot_focus = _best_focus(in_shot, width_fraction)
+        shot_faces = [f for f in found if lo <= f[0] < hi]
+        by_face = _face_focus(shot_faces, width_fraction)
+        shot_focus = by_face[0] if by_face else _best_focus(in_shot, width_fraction)
+        aim = "faces" if by_face else "motion" if shot_focus is not None else "center"
         shot_focus = 0.5 if shot_focus is None else shot_focus
+        outside = bool(by_face and by_face[1])
         count = max(1, int((hi - lo) / FOCUS_WINDOW))
         edges = np.linspace(lo, hi, count + 1)
         keys = []
         for a, b in zip(edges, edges[1:]):
-            f = _best_focus([p for p in in_shot if a <= p["t"] < b], width_fraction)
-            f = shot_focus if f is None or count == 1 else f
+            f = None
+            if count > 1:
+                window_faces = _face_focus([x for x in shot_faces if a <= x[0] < b], width_fraction)
+                if window_faces:
+                    f, cut_off = window_faces
+                    outside = outside or cut_off
+                elif aim != "faces":
+                    f = _best_focus([p for p in in_shot if a <= p["t"] < b], width_fraction)
+            f = shot_focus if f is None else f
             if keys and abs(f - keys[-1][1]) < MIN_FOCUS_MOVE:
                 f = keys[-1][1]
             keys.append([round(float(a), 3), f])
-        shots.append({"start": round(lo, 3), "end": round(hi, 3), "keys": keys})
+        shot = {"start": round(lo, 3), "end": round(hi, 3), "aim": aim, "keys": keys}
+        if outside:
+            shot["people_outside"] = True
+        shots.append(shot)
     return shots
 
 

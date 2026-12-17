@@ -114,3 +114,19 @@ def test_fast_motion_color_change_is_not_a_cut():
     real = [pair(16.5, 0.05), pair(41, 0.28), pair(16, 0.03)]
     assert camera._cuts(calm + whip + calm) == []
     assert camera._cuts(calm + real + calm) == [real[1]]
+
+
+def test_face_focus_prefers_big_faces_and_flags_crowds():
+    samples = [(t, [(0.2, 0.15), (0.8, 0.05)]) for t in range(4)]
+    focus, outside = camera._face_focus(samples, 0.32)
+    center = focus * (1 - 0.32) + 0.16
+    assert abs(center - 0.2) < 0.1 and not outside
+    _, outside = camera._face_focus([(t, [(0.1, 0.15), (0.9, 0.15)]) for t in range(4)], 0.32)
+    assert outside
+    assert camera._face_focus([(t, []) for t in range(4)], 0.32) is None
+
+
+def test_face_detector_loads(media):
+    from ffmpeg_mcp import faces
+    found = faces.detect(media[0], 0, 1)
+    assert len(found) == 2 and all(isinstance(f, list) for _, f in found)
