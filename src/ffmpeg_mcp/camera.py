@@ -170,6 +170,27 @@ def _cuts(pairs: list[dict]) -> list[dict]:
         p["hist"] >= CUT_HIST or (p["hist"] >= CUT_HIST_ALONE and not broken[i - 1] and not broken[i + 1]))]
 
 
+STILL_DIFF, STILL_MIN, STILL_GAP = 0.5, 0.3, 0.2
+
+
+def _stills(pairs: list[dict]) -> list[list[float]]:
+    """Ranges where the picture does not change at all: frozen video, a paused screen, a title card."""
+    ranges, run = [], []
+    for p in pairs + [{"diff": STILL_DIFF}]:
+        if p["diff"] < STILL_DIFF:
+            run.append(p["t"])
+            continue
+        if run and run[-1] - run[0] + 1 / RATE >= STILL_MIN:
+            lo, hi = round(run[0] - 0.5 / RATE, 2), round(run[-1] + 0.5 / RATE, 2)
+            # a cursor blink should not split one pause into many
+            if ranges and lo - ranges[-1][1] <= STILL_GAP:
+                ranges[-1][1] = hi
+            else:
+                ranges.append([lo, hi])
+        run = []
+    return ranges
+
+
 def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: list[dict]) -> list[float]:
     fixed_while_moving = []
     current = None
@@ -213,12 +234,14 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
     overlay = float(np.median(fixed)) if fixed else 0.0
     return {
         "cuts": cuts,
+        "still": _stills(pairs),
         "segments": segments,
         "screen_fixed_overlay_pct": round(overlay * 100) if overlay >= 0.1 else None,
         "note": ("speeds: pan/tilt in % of frame per second (camera direction), zoom in %/s, rotate in deg/s "
                  "of picture content. Forward motion (driving, runner games) reads as zoom in. "
                  "objects_pct = share of the frame moving independently of the camera. "
                  "screen_fixed_overlay_pct = share of frame that stays put while the camera moves (HUD, UI, watermark). "
+                 "still = ranges with an unchanging picture (frozen video, paused screen, title card). "
                  "unknown = too little texture, or motion too fast/blurred to tell."),
     }
 

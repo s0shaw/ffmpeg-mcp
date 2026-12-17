@@ -85,7 +85,7 @@ def motion_sheet(workspace_name: str, mode: str = "diff", start: float = 0, end:
 def motion_analysis(workspace_name: str, start: float = 0, end: float | None = None,
                     path: str | None = None) -> dict:
     """Read the whole video cheaply as numbers: hard cuts, camera moves (pan, tilt, zoom, rotate) with speeds,
-    how much of the frame moves on its own, and screen-fixed overlays. Use it first to plan, then look at images."""
+    how much of the frame moves on its own, screen-fixed overlays, and still (frozen or paused) ranges. Use it first to plan, then look at images."""
     return camera.analyze(_source(workspace_name, path), start, end)
 
 

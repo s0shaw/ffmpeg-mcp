@@ -88,3 +88,12 @@ def test_smart_export(media):
     result = presets.export(media[0], out, "shorts", framing="smart")
     assert result["framing"] == "smart" and result["focus_track"]
     assert (ff.probe(out)["video"]["width"], ff.probe(out)["video"]["height"]) == (1080, 1920)
+
+
+def test_frozen_frames_are_reported(tmp_path):
+    path = tmp_path / "freeze.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4",
+                    "-vf", "trim=0:1.5,tpad=stop_mode=clone:stop_duration=1", "-pix_fmt", "yuv420p", str(path)],
+                   check=True)
+    still = camera.analyze(path)["still"]
+    assert len(still) == 1 and abs(still[0][0] - 1.5) < 0.15 and abs(still[0][1] - 2.5) < 0.15

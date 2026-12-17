@@ -9,7 +9,7 @@ Software walkthroughs, dev and VR/simulator captures, slides with a cursor.
 - `contact_sheet` zoomed into 5-10 s ranges to read the UI text.
 
 ## Tighten
-- Dead time over 1.5 s (static camera, `objects_pct` < 3): cut it, leave 0.3 s before and after.
+- Dead time over 1.5 s (`still` ranges, or static camera with `objects_pct` < 3): cut it, leave 0.3 s before and after.
 - Typing, scrolling, waiting for a progress bar: speed 2-4x instead of cutting, so the viewer keeps context.
 - Loading screens and repeated mistakes: cut.
 - Aim for a result 1.5-3x shorter than the raw recording.
