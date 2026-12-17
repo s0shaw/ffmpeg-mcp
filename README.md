@@ -12,8 +12,8 @@ Models cannot watch video, so the server turns video into things they read well:
   difference, motion trail, motion vectors) and one frame per shot (`scenes`).
 
 Editing is `cut` (trim, reorder, speed, join), `add_text`, `crop`, and `export` with platform presets
-(Shorts, TikTok, Reels, YouTube 1080p/4K, X, square) including `smart` vertical framing that aims at faces, or at on-screen motion when there are none.
-Baked-in black bars are removed before framing.
+(Shorts, TikTok, Reels, YouTube 1080p/4K, X, square). For vertical video, `smart` framing aims the crop at
+faces, or at on-screen motion when there are none. Baked-in black bars are removed before framing.
 Editing guides per video type are served by the `guide` tool and as MCP prompts.
 
 ## Requirements
