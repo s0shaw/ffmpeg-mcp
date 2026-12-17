@@ -22,7 +22,7 @@ PRESETS = {
 FRAMINGS = ("auto", "blur", "crop", "fit", "smart")
 
 
-def _framing_filter(framing: str, w: int, h: int, focus_x: float | str, focus_y: float) -> str:
+def _framing_filter(framing: str, w: int, h: int, focus_x: float | str, focus_y: float, zoom: float = 1) -> str:
     if framing in ("crop", "smart"):
         return (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
                 f"crop={w}:{h}:x='(iw-{w})*{focus_x}':y='(ih-{h})*{focus_y}'")
@@ -30,7 +30,9 @@ def _framing_filter(framing: str, w: int, h: int, focus_x: float | str, focus_y:
         return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
     return (f"split[bg][fg];[bg]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
             f"boxblur=luma_radius=min(h\\,w)/20:luma_power=2[bgb];"
-            f"[fg]scale={w}:{h}:force_original_aspect_ratio=decrease[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2")
+            f"[fg]scale={w}:{h}:force_original_aspect_ratio=decrease,scale=iw*{zoom}:ih*{zoom},"
+            f"crop=min(iw\\,{w}):min(ih\\,{h}):x='(iw-ow)*{focus_x}':y='(ih-oh)*{focus_y}'[fgs];"
+            f"[bgb][fgs]overlay=(W-w)/2:(H-h)/2")
 
 
 def _focus_at(track: list[dict], t: float) -> float:
@@ -57,12 +59,15 @@ def _cut_text(src: Path, track: list[dict] | None, focus_x: float, focus_y: floa
     return [f"{max(0, a - half):g}-{b + half:g}s" for a, b in spans]
 
 
-def export(src: Path, out: Path, preset: str, framing: str = "auto",
-           focus_x: float = 0.5, focus_y: float = 0.5) -> dict:
+def export(src: Path, out: Path, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,
+           blur_zoom: float = 1) -> dict:
+    """blur_zoom enlarges the sharp picture inside blur framing (1-2), trimming its sides at focus_x/focus_y."""
     if preset not in PRESETS:
         raise ValueError(f"preset must be one of {list(PRESETS)}")
     if framing not in FRAMINGS:
         raise ValueError(f"framing must be one of {FRAMINGS}")
+    if not 1 <= blur_zoom <= 2:
+        raise ValueError("blur_zoom is between 1 and 2")
     if not (0 <= focus_x <= 1 and 0 <= focus_y <= 1):
         raise ValueError("focus_x and focus_y are fractions between 0 and 1")
     p = PRESETS[preset]
@@ -88,7 +93,8 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
     fps = min(video["fps"] or 30, p["max_fps"])
     high_rate = fps > 30
     maxrate = p["video_k"][1 if high_rate else 0]
-    vf = f"[0:v]{unboxed}{_framing_filter(framing, w, h, focus_x, focus_y)},fps={fps},format=yuv420p[v]"
+    framed = _framing_filter(framing, w, h, focus_x, focus_y, blur_zoom)
+    vf = f"[0:v]{unboxed}{framed},fps={fps},format=yuv420p[v]"
     ff.run([
         "-i", str(src), "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-crf", "19",
@@ -111,10 +117,15 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
             warnings.append(f"people don't all fit the crop at {spans(outside)}; check them, or use blur framing")
         if by_motion := [s for s in track if s["aim"] == "motion"]:
             warnings.append(f"no faces found at {spans(by_motion)}, so the crop follows motion there; check those shots")
+    src_ratio, out_ratio = src_w / src_h, w / h
     if framing in ("crop", "smart"):
-        src_ratio, out_ratio = src_w / src_h, w / h
-        cut = _cut_text(src, track, still_focus_x, focus_y, min(1, out_ratio / src_ratio), min(1, src_ratio / out_ratio),
-                        info["duration"])
+        window = min(1, out_ratio / src_ratio), min(1, src_ratio / out_ratio)
+    elif framing == "blur" and blur_zoom > 1:
+        window = (1 / blur_zoom, 1) if src_ratio > out_ratio else (1, 1 / blur_zoom)
+    else:
+        window = None
+    if window:
+        cut = _cut_text(src, track, still_focus_x, focus_y, *window, info["duration"])
         if cut:
             warnings.append(f"the crop cuts through on-screen text (subtitles, lyrics, titles) at {', '.join(cut)}; "
                             "if that text matters, export with blur framing")

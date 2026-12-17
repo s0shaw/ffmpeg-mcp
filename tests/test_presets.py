@@ -38,3 +38,13 @@ def test_letterbox_is_removed(tmp_path):
     result = presets.export(src, tmp_path / "out.mp4", "youtube_1080", framing="crop")
     assert "removed_black_bars" in result
     assert ff.content_box(tmp_path / "out.mp4") is None
+
+
+def test_blur_zoom(ws):
+    src = workspace.resolve(ws, workspace.main_source(ws))
+    out = workspace.new_file(ws, "output", "zoomed.mp4")
+    result = presets.export(src, out, "shorts", framing="blur", blur_zoom=1.5)
+    assert (ff.probe(out)["video"]["width"], ff.probe(out)["video"]["height"]) == (1080, 1920)
+    assert result["framing"] == "blur"
+    with pytest.raises(ValueError):
+        presets.export(src, out, "shorts", framing="blur", blur_zoom=3)
