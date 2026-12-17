@@ -97,3 +97,10 @@ def test_frozen_frames_are_reported(tmp_path):
                    check=True)
     still = camera.analyze(path)["still"]
     assert len(still) == 1 and abs(still[0][0] - 1.5) < 0.15 and abs(still[0][1] - 2.5) < 0.15
+
+
+def test_labels_name_dominant_moves_and_merge_drift():
+    assert camera._camera_label(10, 2, 0, 0) == "pan right"
+    assert camera._camera_label(10, -6, 0, 0) == "pan right + tilt up"
+    assert camera._same_move("pan left", "pan left + tilt up")
+    assert not camera._same_move("static", "pan left")

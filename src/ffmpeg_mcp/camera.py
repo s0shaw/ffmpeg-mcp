@@ -138,16 +138,15 @@ def measure_all(src: Path, start: float, end: float) -> list[dict]:
     return out
 
 
-def _camera_label(pan_x: float, pan_y: float, zoom: float, rot: float) -> str:
-    parts = []
-    if abs(pan_x) >= 1.5:
-        parts.append("pan right" if pan_x > 0 else "pan left")
-    if abs(pan_y) >= 1.5:
-        parts.append("tilt down" if pan_y > 0 else "tilt up")
-    if abs(zoom) >= 1.5:
-        parts.append("zoom in" if zoom > 0 else "zoom out")
-    if abs(rot) >= 1:
-        parts.append("rotate cw" if rot > 0 else "rotate ccw")
+LABEL_PARTS = (("pan right", "pan left", 1.5), ("tilt down", "tilt up", 1.5),
+               ("zoom in", "zoom out", 1.5), ("rotate cw", "rotate ccw", 1))
+
+
+def _camera_label(*values: float) -> str:
+    """Names the dominant moves only: a part a third as strong as the main one is jitter, not a move."""
+    scores = [abs(v) / limit for v, (_, _, limit) in zip(values, LABEL_PARTS)]
+    keep = max(1, max(scores) / 3)
+    parts = [pos if v > 0 else neg for v, score, (pos, neg, _) in zip(values, scores, LABEL_PARTS) if score >= keep]
     return " + ".join(parts) or "static"
 
 
@@ -191,19 +190,35 @@ def _stills(pairs: list[dict]) -> list[list[float]]:
     return ranges
 
 
+BUSY = 0.3
+
+
+def _label(group: list[dict]) -> str:
+    return _camera_label(*np.mean([p["camera"] for p in group], 0)) if group else "unknown"
+
+
+def _same_move(a: str, b: str) -> bool:
+    """One move that drifts (pan left, then pan left + tilt up) stays one segment."""
+    return a == b or ("static" not in (a, b) and "unknown" not in (a, b) and bool(set(a.split(" + ")) & set(b.split(" + "))))
+
+
 def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: list[dict]) -> list[float]:
     fixed_while_moving = []
     current = None
     t = lo
     while t < hi:
         group = [p for p in pairs if t <= p["t"] < min(t + bucket, hi) and p["camera"] is not None]
-        label = _camera_label(*np.mean([p["camera"] for p in group], 0)) if group else "unknown"
+        label = _label(group)
+        # a burst of activity gets its own segment, so long calm stretches don't average it away
+        busy = bool(group) and float(np.mean([p["objects"] for p in group])) >= BUSY
         if group and label != "static":
             fixed_while_moving.append(float(np.mean([p["fixed"] for p in group])))
-        if current is None or current["camera"] != label:
-            current = {"start": round(t, 2), "end": None, "camera": label, "_pairs": []}
+        if current is None or current["_busy"] != busy or not _same_move(current["camera"], label):
+            current = {"start": round(t, 2), "end": None, "camera": label, "_pairs": [], "_busy": busy}
             segments.append(current)
         current["_pairs"] += group
+        if current["camera"] != label:
+            current["camera"] = _label(current["_pairs"])
         t += bucket
         current["end"] = round(min(t, hi), 2)
     return fixed_while_moving
@@ -226,6 +241,7 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
     segments = [s for s in segments if s["_pairs"] or s["end"] - s["start"] >= bucket]
     for s in segments:
         group = s.pop("_pairs")
+        s.pop("_busy")
         s["objects_pct"] = round(float(np.mean([p["objects"] for p in group])) * 100) if group else None
         if group and s["camera"] not in ("static", "unknown"):
             pan_x, pan_y, zoom, rot = np.mean([p["camera"] for p in group], 0)
@@ -242,7 +258,8 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
                  "objects_pct = share of the frame moving independently of the camera. "
                  "screen_fixed_overlay_pct = share of frame that stays put while the camera moves (HUD, UI, watermark). "
                  "still = ranges with an unchanging picture (frozen video, paused screen, title card). "
-                 "unknown = too little texture, or motion too fast/blurred to tell."),
+                 "unknown = too little texture, or motion too fast/blurred to tell. static with a high objects_pct can also be "
+                 "a camera move too fast or too three-dimensional to measure (VR head turns): check a contact_sheet."),
     }
 
 
