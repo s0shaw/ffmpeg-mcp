@@ -6,12 +6,14 @@ Gemini CLI, ChatGPT and others.
 Models cannot watch video, so the server turns video into things they read well:
 
 - **Numbers for the whole video** (`motion_analysis`): hard cuts, camera pan/tilt/zoom/rotate with speeds,
-  how much of the frame moves on its own, screen-fixed overlays. Computed from every frame at low resolution.
+  how much of the frame moves on its own, screen-fixed overlays, frozen or paused ranges. Computed from every
+  frame at low resolution.
 - **Images on demand**: timestamped frame grids (`contact_sheet`), motion views (`motion_sheet`: frame
   difference, motion trail, motion vectors) and one frame per shot (`scenes`).
 
 Editing is `cut` (trim, reorder, speed, join), `add_text`, `crop`, and `export` with platform presets
-(Shorts, TikTok, Reels, YouTube 1080p/4K, X, square) including motion-following `smart` vertical framing.
+(Shorts, TikTok, Reels, YouTube 1080p/4K, X, square) including `smart` vertical framing that aims at faces, or at on-screen motion when there are none.
+Baked-in black bars are removed before framing.
 Editing guides per video type are served by the `guide` tool and as MCP prompts.
 
 ## Requirements
@@ -20,7 +22,7 @@ Editing guides per video type are served by the `guide` tool and as MCP prompts.
 - Python 3.11+ and [uv](https://docs.astral.sh/uv/)
 
 ```sh
-git clone <this repo> ffmpeg_mcp
+git clone https://github.com/s0shaw/ffmpeg-mcp ffmpeg_mcp
 cd ffmpeg_mcp
 uv sync
 ```
@@ -91,6 +93,14 @@ ChatGPT connects to MCP servers over HTTPS from the internet, so the server runs
 **Security:** anyone who knows the endpoint can read and write files in your workspaces and run ffmpeg on
 your machine. The random path is the only protection: do not share it, and stop the tunnel when you are done.
 
+## Limits
+
+- No audio analysis: cuts are chosen from the picture only, and a cut can land mid-word or mid-beat.
+- `smart` framing does not see burned-in subtitles or lyrics and may crop them; use `blur` for such videos.
+- Where no faces are found (cartoons, games, VR), `smart` follows motion and can lose the subject during
+  fast camera swings. The export warns about those shots; check them with `contact_sheet`.
+- Tested end to end in Claude Code. The other client setups above are documented but not yet tried.
+
 ## Development
 
 ```sh
@@ -98,3 +108,8 @@ uv run pytest
 ```
 
 Tests generate their own clips with ffmpeg. `docs/PLAN.md` has the roadmap.
+
+## License
+
+MIT, see `LICENSE`. The bundled YuNet face detection model is from
+[opencv_zoo](https://github.com/opencv/opencv_zoo) under the MIT license (`src/ffmpeg_mcp/models/LICENSE-yunet`).
