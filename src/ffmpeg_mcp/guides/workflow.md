@@ -36,4 +36,4 @@ Say what the viewer should get from the edit and how long it should be.
 - Speed up 2-4x for necessary but slow parts; above 8x reads as a skip, so cut instead.
 - Avoid cutting during a camera move; let the move finish or start the segment after it.
 - With speech, put segment edges on `silences` or `quiet_points`, never mid-word.
-- With music, put cuts on `accents`; a segment that ends mid-phrase sounds chopped.
+- With music, try cuts on or just after an `accents` time near where you want them; a segment that ends mid-phrase sounds chopped.

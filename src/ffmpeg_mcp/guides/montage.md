@@ -14,7 +14,7 @@ Animation, film and any footage with many shots.
   shot 1.5-2 s at the end.
 - Match motion across joins: a move out of one shot continues into the next, or the camera is still in both.
 - Do not put two similar framings back to back; it reads as a jump cut.
-- Over music, cut on `accents` from `audio_analysis`: song-synced edits change shot on the beat.
+- Over music, `accents` from `audio_analysis` are candidate cut points, not a rule: on one fan edit 9 of 21 cuts sat within 0.15s of an accent, often 0.1s after it. Prefer an accent near where the shot should change anyway.
 
 ## Titles
 - Title card text `center`, size 0.08-0.1, over the first or last 2-3 s.
