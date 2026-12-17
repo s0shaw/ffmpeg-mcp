@@ -190,7 +190,7 @@ def _stills(pairs: list[dict]) -> list[list[float]]:
     return ranges
 
 
-BUSY = 0.3
+ACTIVITY_STEP = 0.15
 
 
 def _label(group: list[dict]) -> str:
@@ -209,12 +209,14 @@ def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: l
     while t < hi:
         group = [p for p in pairs if t <= p["t"] < min(t + bucket, hi) and p["camera"] is not None]
         label = _label(group)
-        # a burst of activity gets its own segment, so long calm stretches don't average it away
-        busy = bool(group) and float(np.mean([p["objects"] for p in group])) >= BUSY
+        activity = float(np.mean([p["objects"] for p in group])) if group else 0.0
         if group and label != "static":
             fixed_while_moving.append(float(np.mean([p["fixed"] for p in group])))
-        if current is None or current["_busy"] != busy or not _same_move(current["camera"], label):
-            current = {"start": round(t, 2), "end": None, "camera": label, "_pairs": [], "_busy": busy}
+        # a burst of activity gets its own segment, so long calm stretches don't average it away
+        jump = current is not None and current["_pairs"] and group and abs(
+            activity - float(np.mean([p["objects"] for p in current["_pairs"]]))) >= ACTIVITY_STEP
+        if current is None or jump or not _same_move(current["camera"], label):
+            current = {"start": round(t, 2), "end": None, "camera": label, "_pairs": []}
             segments.append(current)
         current["_pairs"] += group
         if current["camera"] != label:
@@ -241,7 +243,6 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
     segments = [s for s in segments if s["_pairs"] or s["end"] - s["start"] >= bucket]
     for s in segments:
         group = s.pop("_pairs")
-        s.pop("_busy")
         s["objects_pct"] = round(float(np.mean([p["objects"] for p in group])) * 100) if group else None
         if group and s["camera"] not in ("static", "unknown"):
             pan_x, pan_y, zoom, rot = np.mean([p["camera"] for p in group], 0)
