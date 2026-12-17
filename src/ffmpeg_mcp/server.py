@@ -161,7 +161,7 @@ def crop(workspace_name: str, x: int, y: int, width: int, height: int,
     "fit (black bars), smart (crop that aims at faces, or at on-screen motion when there are none, per shot and pans smoothly "
     "inside long shots; "
     "returns focus_track so you can check it against motion_sheet), auto (crop if ratios differ by under 10%, else blur). "
-    "Check warnings and look at the result."
+    "crop and smart warn when the crop cuts through subtitles or lyrics. Check warnings and look at the result."
 ))
 def export(workspace_name: str, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,
            path: str | None = None, output_name: str | None = None) -> dict:
