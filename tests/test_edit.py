@@ -24,7 +24,7 @@ def test_cut_speed_and_mixed_sources(ws, silent):
         {"src": src, "start": 4, "end": 5, "speed": 0.5},
     ], out)
     info = ff.probe(out)
-    assert result["duration"] == 3.5 and abs(info["duration"] - 3.5) < 0.15
+    assert result["duration"] == 3.5 and abs(info["duration"] - 3.5) < 0.02
     assert (info["video"]["width"], info["video"]["height"], info["video"]["fps"]) == (640, 360, 30)
     assert info["audio"] is not None
 

@@ -4,12 +4,18 @@ from ffmpeg_mcp import ff, fonts
 
 SHEET_WIDTH = 1536
 MOTION_MODES = ("diff", "trail", "vectors")
+LABEL_MAX = 28
+LABEL_BAND = LABEL_MAX + 12
 
 
-def timestamp(offset: float, size: int) -> str:
+def timestamp(offset: float, cell: int) -> str:
+    """Time label in a band above the frame, so it never hides picture content."""
+    size = max(14, min(LABEL_MAX, cell // 16))
+    band = size + 12
     return (
+        f"pad=iw:ih+{band}:0:{band}:black,"
         f"drawtext=fontfile='{fonts.font_file()}':text='%{{pts\\:hms\\:{offset}}}'"
-        f":x=6:y=6:fontsize={size}:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=4"
+        f":x=6:y=6:fontsize={size}:fontcolor=white"
     )
 
 
@@ -24,14 +30,14 @@ def window(src: Path, start: float, end: float | None) -> tuple[float, float, di
 def cell_width(src: Path, cols: int, rows: int) -> int:
     """Widest cell that keeps the whole grid inside SHEET_WIDTH x SHEET_WIDTH."""
     video = ff.probe(src)["video"]
-    by_height = SHEET_WIDTH * video["width"] // (video["height"] * rows)
+    by_height = (SHEET_WIDTH - rows * LABEL_BAND) * video["width"] // (video["height"] * rows)
     return max(64, min(SHEET_WIDTH // cols, by_height)) // 2 * 2
 
 
 def _sheet(src: Path, out: Path, start: float, span: float, prefix: str, cols: int, rows: int,
            input_args: tuple[str, ...] = ()) -> None:
     cell = cell_width(src, cols, rows)
-    grid = f"fps={cols * rows}/{span},scale={cell}:-2,{timestamp(start, max(14, cell // 16))},tile={cols}x{rows}"
+    grid = f"fps={cols * rows}/{span},scale={cell}:-2,{timestamp(start, cell)},tile={cols}x{rows}"
     ff.run([
         *input_args, "-ss", str(start), "-t", str(span), "-i", str(src),
         "-vf", f"{prefix}{grid}", "-frames:v", "1", "-q:v", "3", "-y", str(out),
@@ -75,7 +81,7 @@ def scene_sheet(src: Path, out: Path, scene_list: list[dict], cols: int = 4) -> 
     picks = "+".join(f"eq(n\\,{round((s['start'] + min(0.5, (s['end'] - s['start']) * 0.3)) * fps)})" for s in shown)
     ff.run([
         "-i", str(src), "-an",
-        "-vf", f"select='{picks}',scale={cell}:-2,{timestamp(0, max(14, cell // 16))},tile={cols}x{rows}",
+        "-vf", f"select='{picks}',scale={cell}:-2,{timestamp(0, cell)},tile={cols}x{rows}",
         "-frames:v", "1", "-q:v", "3", "-y", str(out),
     ])
     return {"image": out, "scenes": scene_list, "shown": len(shown)}

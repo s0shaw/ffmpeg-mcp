@@ -88,3 +88,45 @@ def test_smart_export(media):
     result = presets.export(media[0], out, "shorts", framing="smart")
     assert result["framing"] == "smart" and result["focus_track"]
     assert (ff.probe(out)["video"]["width"], ff.probe(out)["video"]["height"]) == (1080, 1920)
+
+
+def test_frozen_frames_are_reported(tmp_path):
+    path = tmp_path / "freeze.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4",
+                    "-vf", "trim=0:1.5,tpad=stop_mode=clone:stop_duration=1", "-pix_fmt", "yuv420p", str(path)],
+                   check=True)
+    still = camera.analyze(path)["still"]
+    assert len(still) == 1 and abs(still[0][0] - 1.5) < 0.15 and abs(still[0][1] - 2.5) < 0.15
+
+
+def test_labels_name_dominant_moves_and_merge_drift():
+    assert camera._camera_label(10, 2, 0, 0) == "pan right"
+    assert camera._camera_label(10, -6, 0, 0) == "pan right + tilt up"
+    assert camera._same_move("pan left", "pan left + tilt up")
+    assert not camera._same_move("static", "pan left")
+
+
+def test_fast_motion_color_change_is_not_a_cut():
+    def pair(diff, hist, match=0.05):
+        return {"diff": diff, "hist": hist, "match": match}
+    calm = [pair(4, 0.01, 0.6)] * 3
+    whip = [pair(26, 0.28), pair(20, 0.14), pair(15.5, 0.10), pair(18, 0.04)]
+    real = [pair(16.5, 0.05), pair(41, 0.28), pair(16, 0.03)]
+    assert camera._cuts(calm + whip + calm) == []
+    assert camera._cuts(calm + real + calm) == [real[1]]
+
+
+def test_face_focus_prefers_big_faces_and_flags_crowds():
+    samples = [(t, [(0.2, 0.15), (0.8, 0.05)]) for t in range(4)]
+    focus, outside = camera._face_focus(samples, 0.32)
+    center = focus * (1 - 0.32) + 0.16
+    assert abs(center - 0.2) < 0.1 and not outside
+    _, outside = camera._face_focus([(t, [(0.1, 0.15), (0.9, 0.15)]) for t in range(4)], 0.32)
+    assert outside
+    assert camera._face_focus([(t, []) for t in range(4)], 0.32) is None
+
+
+def test_face_detector_loads(media):
+    from ffmpeg_mcp import faces
+    found = faces.detect(media[0], 0, 1)
+    assert len(found) == 2 and all(isinstance(f, list) for _, f in found)

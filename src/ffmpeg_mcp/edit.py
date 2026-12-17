@@ -47,11 +47,15 @@ def cut(segments: list[dict], out: Path) -> dict:
         if not 0 <= start < end or not 0.1 <= speed <= 16:
             raise ValueError(f"segment {k}: need 0 <= start < end and 0.1 <= speed <= 16")
         span = end - start
-        total += span / speed
-        args += ["-ss", str(start), "-t", str(span), "-i", str(seg["src"])]
+        exact = span / speed * fps
+        # the last frames of a file may be missing, so never ask for more than it holds
+        frames = max(1, int(exact) if end >= info["duration"] - 0.05 else round(exact))
+        total += frames / fps
+        # read a little past the end; trim cuts the exact frame count
+        args += ["-ss", str(start), "-t", str(span + 0.1), "-i", str(seg["src"])]
         graph.append(
             f"[{n}:v]setpts=(PTS-STARTPTS)/{speed},scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps}[v{k}]"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},trim=end_frame={frames}[v{k}]"
         )
         labels.append(f"[v{k}]")
         video_input = n
@@ -59,9 +63,9 @@ def cut(segments: list[dict], out: Path) -> dict:
         if with_audio:
             if info["audio"]:
                 graph.append(f"[{video_input}:a]asetpts=PTS-STARTPTS,{_atempo(speed)},"
-                             f"aformat=sample_rates=48000:channel_layouts=stereo[a{k}]")
+                             f"atrim=duration={frames / fps:.6f},aformat=sample_rates=48000:channel_layouts=stereo[a{k}]")
             else:
-                args += ["-f", "lavfi", "-t", str(span / speed), "-i", "anullsrc=r=48000:cl=stereo"]
+                args += ["-f", "lavfi", "-t", f"{frames / fps:.6f}", "-i", "anullsrc=r=48000:cl=stereo"]
                 graph.append(f"[{n}:a]asetpts=PTS-STARTPTS[a{k}]")
                 n += 1
             labels.append(f"[a{k}]")

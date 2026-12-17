@@ -85,7 +85,7 @@ def motion_sheet(workspace_name: str, mode: str = "diff", start: float = 0, end:
 def motion_analysis(workspace_name: str, start: float = 0, end: float | None = None,
                     path: str | None = None) -> dict:
     """Read the whole video cheaply as numbers: hard cuts, camera moves (pan, tilt, zoom, rotate) with speeds,
-    how much of the frame moves on its own, and screen-fixed overlays. Use it first to plan, then look at images."""
+    how much of the frame moves on its own, screen-fixed overlays, and still (frozen or paused) ranges. Use it first to plan, then look at images."""
     return camera.analyze(_source(workspace_name, path), start, end)
 
 
@@ -156,8 +156,9 @@ def crop(workspace_name: str, x: int, y: int, width: int, height: int,
     + "; ".join(f"{k} ({v['about']}, {v['size'][0]}x{v['size'][1]})" for k, v in presets.PRESETS.items())
     + ". framing when the aspect ratio differs: blur (fit inside a blurred fill, keeps everything), "
     "crop (fill the frame; aim with focus_x/focus_y 0-1, e.g. focus_x=0.7 keeps the right side), "
-    "fit (black bars), smart (crop that follows on-screen motion per shot and pans smoothly inside long shots; "
-    "returns focus_track so you can check it against motion_sheet), auto (crop if ratios match, else blur). "
+    "fit (black bars), smart (crop that aims at faces, or at on-screen motion when there are none, per shot and pans smoothly "
+    "inside long shots; "
+    "returns focus_track so you can check it against motion_sheet), auto (crop if ratios differ by under 10%, else blur). "
     "Check warnings and look at the result."
 ))
 def export(workspace_name: str, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,

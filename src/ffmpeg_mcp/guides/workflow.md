@@ -30,6 +30,7 @@ Say what the viewer should get from the edit and how long it should be.
 - Cut on action boundaries: the start or end of a movement, not the middle of it.
 - Keep segments at least 0.7 s unless you are building a fast rhythmic montage.
 - Stay at least 0.1 s away from a detected cut when trimming, or a frame of the neighbouring shot slips in.
-- Dead time (camera static and `objects_pct` near 0) is the first thing to remove or speed up.
+- Dead time (`still` ranges, or camera static and `objects_pct` near 0) is the first thing to remove or speed up.
+- A `still` range right before the end or a cut is often a frozen or broken frame: trim it off.
 - Speed up 2-4x for necessary but slow parts; above 8x reads as a skip, so cut instead.
 - Avoid cutting during a camera move; let the move finish or start the segment after it.

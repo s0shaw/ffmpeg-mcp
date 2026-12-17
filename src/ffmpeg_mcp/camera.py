@@ -34,10 +34,12 @@ def _hist(yuv: np.ndarray) -> np.ndarray:
 
 
 def frames(src: Path, start: float, end: float):
-    """Yields (gray image, color histogram) at RATE fps."""
+    """Yields (gray image, color histogram) at RATE fps, measured inside any black bars."""
+    box = ff.content_box(src)
+    unboxed = f"crop={box[0]}:{box[1]}:{box[2]}:{box[3]}," if box else ""
     proc = subprocess.Popen(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-t", str(end - start), "-i", str(src),
-         "-an", "-vf", f"fps={RATE},scale={W}:{H}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
+         "-an", "-vf", f"{unboxed}fps={RATE},scale={W}:{H}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     size = 3 * W * H
@@ -136,16 +138,15 @@ def measure_all(src: Path, start: float, end: float) -> list[dict]:
     return out
 
 
-def _camera_label(pan_x: float, pan_y: float, zoom: float, rot: float) -> str:
-    parts = []
-    if abs(pan_x) >= 1.5:
-        parts.append("pan right" if pan_x > 0 else "pan left")
-    if abs(pan_y) >= 1.5:
-        parts.append("tilt down" if pan_y > 0 else "tilt up")
-    if abs(zoom) >= 1.5:
-        parts.append("zoom in" if zoom > 0 else "zoom out")
-    if abs(rot) >= 1:
-        parts.append("rotate cw" if rot > 0 else "rotate ccw")
+LABEL_PARTS = (("pan right", "pan left", 1.5), ("tilt down", "tilt up", 1.5),
+               ("zoom in", "zoom out", 1.5), ("rotate cw", "rotate ccw", 1))
+
+
+def _camera_label(*values: float) -> str:
+    """Names the dominant moves only: a part a third as strong as the main one is jitter, not a move."""
+    scores = [abs(v) / limit for v, (_, _, limit) in zip(values, LABEL_PARTS)]
+    keep = max(1, max(scores) / 3)
+    parts = [pos if v > 0 else neg for v, score, (pos, neg, _) in zip(values, scores, LABEL_PARTS) if score >= keep]
     return " + ".join(parts) or "static"
 
 
@@ -154,6 +155,9 @@ CUT_DIFF, CUT_MATCH = 15, 0.2
 # shortcut: misses cuts between shots with the same colors (mirror, same room from another angle); add a
 # spatial check if such cuts show up in real footage
 CUT_HIST, CUT_HIST_ALONE = 0.25, 0.1
+# inside a run of breaks (fast motion), a cut is a strong color change or a lone spike in picture change;
+# a VR jump scare measured hist 0.28 with diff only 1.3x its neighbors, a real cut 0.28 with 2.5x
+CUT_HIST_SURE, CUT_SPIKE = 0.4, 1.5
 
 
 def _broken(p: dict) -> bool:
@@ -161,11 +165,56 @@ def _broken(p: dict) -> bool:
     return p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH
 
 
+def _spike(pairs: list[dict], i: int) -> bool:
+    around = [p["diff"] for p in pairs[max(0, i - 2):i] + pairs[i + 1:i + 3]]
+    return not around or pairs[i]["diff"] >= CUT_SPIKE * max(around)
+
+
 def _cuts(pairs: list[dict]) -> list[dict]:
     """A cut changes the colors too. A lone break needs less change: shaky footage breaks in runs."""
     broken = [_broken(p) for p in pairs] + [False]
-    return [p for i, p in enumerate(pairs) if broken[i] and (
-        p["hist"] >= CUT_HIST or (p["hist"] >= CUT_HIST_ALONE and not broken[i - 1] and not broken[i + 1]))]
+    cuts = []
+    for i, p in enumerate(pairs):
+        if not broken[i]:
+            continue
+        lone = not broken[i - 1] and not broken[i + 1]
+        if (p["hist"] >= CUT_HIST_ALONE if lone else
+                p["hist"] >= CUT_HIST_SURE or (p["hist"] >= CUT_HIST and _spike(pairs, i))):
+            cuts.append(p)
+    return cuts
+
+
+STILL_DIFF, STILL_MIN, STILL_GAP = 0.5, 0.3, 0.2
+
+
+def _stills(pairs: list[dict]) -> list[list[float]]:
+    """Ranges where the picture does not change at all: frozen video, a paused screen, a title card."""
+    ranges, run = [], []
+    for p in pairs + [{"diff": STILL_DIFF}]:
+        if p["diff"] < STILL_DIFF:
+            run.append(p["t"])
+            continue
+        if run and run[-1] - run[0] + 1 / RATE >= STILL_MIN:
+            lo, hi = round(run[0] - 0.5 / RATE, 2), round(run[-1] + 0.5 / RATE, 2)
+            # a cursor blink should not split one pause into many
+            if ranges and lo - ranges[-1][1] <= STILL_GAP:
+                ranges[-1][1] = hi
+            else:
+                ranges.append([lo, hi])
+        run = []
+    return ranges
+
+
+ACTIVITY_STEP = 0.15
+
+
+def _label(group: list[dict]) -> str:
+    return _camera_label(*np.mean([p["camera"] for p in group], 0)) if group else "unknown"
+
+
+def _same_move(a: str, b: str) -> bool:
+    """One move that drifts (pan left, then pan left + tilt up) stays one segment."""
+    return a == b or ("static" not in (a, b) and "unknown" not in (a, b) and bool(set(a.split(" + ")) & set(b.split(" + "))))
 
 
 def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: list[dict]) -> list[float]:
@@ -174,13 +223,19 @@ def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: l
     t = lo
     while t < hi:
         group = [p for p in pairs if t <= p["t"] < min(t + bucket, hi) and p["camera"] is not None]
-        label = _camera_label(*np.mean([p["camera"] for p in group], 0)) if group else "unknown"
+        label = _label(group)
+        activity = float(np.mean([p["objects"] for p in group])) if group else 0.0
         if group and label != "static":
             fixed_while_moving.append(float(np.mean([p["fixed"] for p in group])))
-        if current is None or current["camera"] != label:
+        # a burst of activity gets its own segment, so long calm stretches don't average it away
+        jump = current is not None and current["_pairs"] and group and abs(
+            activity - float(np.mean([p["objects"] for p in current["_pairs"]]))) >= ACTIVITY_STEP
+        if current is None or jump or not _same_move(current["camera"], label):
             current = {"start": round(t, 2), "end": None, "camera": label, "_pairs": []}
             segments.append(current)
         current["_pairs"] += group
+        if current["camera"] != label:
+            current["camera"] = _label(current["_pairs"])
         t += bucket
         current["end"] = round(min(t, hi), 2)
     return fixed_while_moving
@@ -211,20 +266,29 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
     overlay = float(np.median(fixed)) if fixed else 0.0
     return {
         "cuts": cuts,
+        "still": _stills(pairs),
         "segments": segments,
         "screen_fixed_overlay_pct": round(overlay * 100) if overlay >= 0.1 else None,
         "note": ("speeds: pan/tilt in % of frame per second (camera direction), zoom in %/s, rotate in deg/s "
                  "of picture content. Forward motion (driving, runner games) reads as zoom in. "
                  "objects_pct = share of the frame moving independently of the camera. "
                  "screen_fixed_overlay_pct = share of frame that stays put while the camera moves (HUD, UI, watermark). "
-                 "unknown = too little texture, or motion too fast/blurred to tell."),
+                 "still = ranges with an unchanging picture (frozen video, paused screen, title card). "
+                 "unknown = too little texture, or motion too fast/blurred to tell. static with a high objects_pct can also be "
+                 "a camera move too fast or too three-dimensional to measure (VR head turns): check a contact_sheet."),
     }
 
 
 MIN_FOCUS_ENERGY = 8
-FOCUS_WINDOW = 3.0
+FOCUS_WINDOW = 1.5
 MIN_FOCUS_MOVE = 0.15
-FOCUS_PAN = 1.0
+FOCUS_PAN = 0.75
+FACE_SHARE = 0.25  # faces in at least this share of sampled frames steer the crop
+OUTSIDE_SHARE = 0.3  # warn when this much face area falls outside the crop
+
+
+def _to_focus(center: float, width_fraction: float) -> float:
+    return round((center - width_fraction / 2) / (1 - width_fraction), 3)
 
 
 def _best_focus(group: list[dict], width_fraction: float) -> float | None:
@@ -237,36 +301,67 @@ def _best_focus(group: list[dict], width_fraction: float) -> float | None:
     inside = np.abs(COLUMN_X[None, :] - centers[:, None]) <= width_fraction / 2
     scores = inside @ energy
     best = centers[scores == scores.max()]
-    center = float(best[np.argmin(np.abs(best - 0.5))])
-    return round((center - width_fraction / 2) / (1 - width_fraction), 3)
+    return _to_focus(float(best[np.argmin(np.abs(best - 0.5))]), width_fraction)
+
+
+def _face_focus(samples: list, width_fraction: float) -> tuple[float, bool] | None:
+    """Crop that holds the most face area (bigger faces matter more), and whether much of it is left out."""
+    if not samples or sum(1 for _, found in samples if found) < FACE_SHARE * len(samples):
+        return None
+    xs, ws = np.array([[x, w] for _, found in samples for x, w in found]).T
+    weight = ws ** 2
+    centers = np.linspace(width_fraction / 2, 1 - width_fraction / 2, 41)
+    inside = np.abs(xs[None, :] - centers[:, None]) <= (width_fraction - ws[None, :]) / 2
+    scores = inside @ weight
+    best = centers[scores == scores.max()]
+    held = inside[np.flatnonzero(scores == scores.max())[0]]
+    target = float(np.average(xs[held], weights=weight[held])) if held.any() else float(np.average(xs, weights=weight))
+    center = float(best[np.argmin(np.abs(best - target))])
+    return _to_focus(center, width_fraction), scores.max() < (1 - OUTSIDE_SHARE) * weight.sum()
 
 
 def focus_track(src: Path, width_fraction: float) -> list[dict]:
-    """Horizontal crop position over time (0 = left edge, 1 = right edge) that keeps independent motion
-    inside a window width_fraction of the frame wide. Each key holds from its time until the next key;
-    shots without clear motion stay centered."""
+    """Horizontal crop position over time (0 = left edge, 1 = right edge), width_fraction of the frame wide.
+    Aims at faces when there are any, otherwise at independent motion; shots with neither stay centered.
+    Each key holds from its time until the next key. people_outside marks shots whose faces don't fit."""
+    from ffmpeg_mcp import faces
     from ffmpeg_mcp.vision import window
 
     start, end, _ = window(src, 0, None)
     pairs = [p for p in measure_all(src, start, end)]
+    found = faces.detect(src, start, end)
     cuts = [p["t"] + 0.5 / RATE for p in _cuts(pairs)]
     usable = [p for p in pairs if p["match"] >= 0.5]  # skip fades and blur where the camera model breaks down
     bounds = [start, *cuts, end]
     shots = []
     for lo, hi in zip(bounds, bounds[1:]):
         in_shot = [p for p in usable if lo <= p["t"] < hi]
-        shot_focus = _best_focus(in_shot, width_fraction)
+        shot_faces = [f for f in found if lo <= f[0] < hi]
+        by_face = _face_focus(shot_faces, width_fraction)
+        shot_focus = by_face[0] if by_face else _best_focus(in_shot, width_fraction)
+        aim = "faces" if by_face else "motion" if shot_focus is not None else "center"
         shot_focus = 0.5 if shot_focus is None else shot_focus
+        outside = bool(by_face and by_face[1])
         count = max(1, int((hi - lo) / FOCUS_WINDOW))
         edges = np.linspace(lo, hi, count + 1)
         keys = []
         for a, b in zip(edges, edges[1:]):
-            f = _best_focus([p for p in in_shot if a <= p["t"] < b], width_fraction)
-            f = shot_focus if f is None or count == 1 else f
+            f = None
+            if count > 1:
+                window_faces = _face_focus([x for x in shot_faces if a <= x[0] < b], width_fraction)
+                if window_faces:
+                    f, cut_off = window_faces
+                    outside = outside or cut_off
+                elif aim != "faces":
+                    f = _best_focus([p for p in in_shot if a <= p["t"] < b], width_fraction)
+            f = shot_focus if f is None else f
             if keys and abs(f - keys[-1][1]) < MIN_FOCUS_MOVE:
                 f = keys[-1][1]
             keys.append([round(float(a), 3), f])
-        shots.append({"start": round(lo, 3), "end": round(hi, 3), "keys": keys})
+        shot = {"start": round(lo, 3), "end": round(hi, 3), "aim": aim, "keys": keys}
+        if outside:
+            shot["people_outside"] = True
+        shots.append(shot)
     return shots
 
 
