@@ -96,7 +96,8 @@ your machine. The random path is the only protection: do not share it, and stop 
 ## Limits
 
 - No audio analysis: cuts are chosen from the picture only, and a cut can land mid-word or mid-beat.
-- `smart` framing does not see burned-in subtitles or lyrics and may crop them; use `blur` for such videos.
+- `crop` and `smart` framing warn when the crop edge runs through burned-in subtitles or lyrics, but do not
+  move to keep them; use `blur` for such videos.
 - Where no faces are found (cartoons, games, VR), `smart` follows motion and can lose the subject during
   fast camera swings. The export warns about those shots; check them with `contact_sheet`.
 - Tested end to end in Claude Code. The other client setups above are documented but not yet tried.
@@ -111,5 +112,6 @@ Tests generate their own clips with ffmpeg. `docs/PLAN.md` has the roadmap.
 
 ## License
 
-MIT, see `LICENSE`. The bundled YuNet face detection model is from
-[opencv_zoo](https://github.com/opencv/opencv_zoo) under the MIT license (`src/ffmpeg_mcp/models/LICENSE-yunet`).
+MIT, see `LICENSE`. Bundled models from [opencv_zoo](https://github.com/opencv/opencv_zoo): YuNet face
+detection (MIT, `src/ffmpeg_mcp/models/LICENSE-yunet`) and PP-OCRv3 text detection (Apache-2.0,
+`src/ffmpeg_mcp/models/LICENSE-ppocr`).

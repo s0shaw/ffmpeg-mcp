@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from ffmpeg_mcp import camera, ff
+from ffmpeg_mcp import camera, ff, text
 
 # max_fps caps the source rate; bitrates are ceilings for a quality-targeted (CRF) encode
 PRESETS = {
@@ -33,6 +33,30 @@ def _framing_filter(framing: str, w: int, h: int, focus_x: float | str, focus_y:
             f"[fg]scale={w}:{h}:force_original_aspect_ratio=decrease[fgs];[bgb][fgs]overlay=(W-w)/2:(H-h)/2")
 
 
+def _focus_at(track: list[dict], t: float) -> float:
+    shot = next((s for s in reversed(track) if s["start"] <= t), track[0])
+    return next((f for k, f in reversed(shot["keys"]) if k <= t), shot["keys"][0][1])
+
+
+def _cut_text(src: Path, track: list[dict] | None, focus_x: float, focus_y: float, w_frac: float,
+              h_frac: float, duration: float) -> list[str]:
+    """Time spans where a crop edge runs through burned-in text."""
+    times = []
+    for t, boxes in text.captions(text.detect(src, 0, duration)):
+        fx = _focus_at(track, t) if track else focus_x
+        x0, y0 = fx * (1 - w_frac), focus_y * (1 - h_frac)
+        if text.cut_by(boxes, x0, x0 + w_frac, y0, y0 + h_frac):
+            times.append(t)
+    spans = []
+    for t in times:
+        if spans and t - spans[-1][1] <= 1 / text.RATE + 0.01:
+            spans[-1][1] = t
+        else:
+            spans.append([t, t])
+    half = 0.5 / text.RATE
+    return [f"{max(0, a - half):g}-{b + half:g}s" for a, b in spans]
+
+
 def export(src: Path, out: Path, preset: str, framing: str = "auto",
            focus_x: float = 0.5, focus_y: float = 0.5) -> dict:
     if preset not in PRESETS:
@@ -54,6 +78,7 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
         mismatch = abs((src_w / src_h) / (w / h) - 1)
         framing = "crop" if mismatch < 0.1 else "blur"
     track = None
+    still_focus_x = focus_x
     if framing == "smart":
         width_fraction = (w / h) / (src_w / src_h)
         if width_fraction >= 1:
@@ -86,6 +111,13 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
             warnings.append(f"people don't all fit the crop at {spans(outside)}; check them, or use blur framing")
         if by_motion := [s for s in track if s["aim"] == "motion"]:
             warnings.append(f"no faces found at {spans(by_motion)}, so the crop follows motion there; check those shots")
+    if framing in ("crop", "smart"):
+        src_ratio, out_ratio = src_w / src_h, w / h
+        cut = _cut_text(src, track, still_focus_x, focus_y, min(1, out_ratio / src_ratio), min(1, src_ratio / out_ratio),
+                        info["duration"])
+        if cut:
+            warnings.append(f"the crop cuts through on-screen text (subtitles, lyrics, titles) at {', '.join(cut)}; "
+                            "if that text matters, export with blur framing")
     result = {"file": out, "preset": preset, "framing": framing, "fps": fps, "warnings": warnings}
     if box:
         result["removed_black_bars"] = f"kept {box[0]}x{box[1]} at {box[2]},{box[3]}"
