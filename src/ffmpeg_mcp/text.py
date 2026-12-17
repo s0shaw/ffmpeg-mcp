@@ -9,7 +9,7 @@ from ffmpeg_mcp import ff
 # PP-OCRv3 text detector from opencv_zoo, Apache-2.0 (models/LICENSE-ppocr)
 MODEL = Path(__file__).parent / "models" / "text_detection_en_ppocrv3_2023may_int8.onnx"
 WIDTH = 640
-RATE = 1
+RATE = 2
 
 
 def detect(src: Path, start: float, end: float) -> list[tuple[float, list[tuple[float, float, float, float]]]]:
