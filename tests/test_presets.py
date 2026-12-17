@@ -26,3 +26,15 @@ def test_bad_arguments(ws):
     for kwargs in ({"preset": "myspace"}, {"preset": "shorts", "framing": "zoom"}, {"preset": "shorts", "focus_x": 2}):
         with pytest.raises(ValueError):
             presets.export(src, out, **kwargs)
+
+
+def test_letterbox_is_removed(tmp_path):
+    import subprocess
+    src = tmp_path / "letterbox.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x536:r=30:d=2",
+                    "-vf", "pad=1280:720:0:92", "-pix_fmt", "yuv420p", str(src)], check=True)
+    w, h, x, y = ff.content_box(src)
+    assert (w, x) == (1280, 0) and 92 <= y <= 96 and h == 720 - 2 * y
+    result = presets.export(src, tmp_path / "out.mp4", "youtube_1080", framing="crop")
+    assert "removed_black_bars" in result
+    assert ff.content_box(tmp_path / "out.mp4") is None

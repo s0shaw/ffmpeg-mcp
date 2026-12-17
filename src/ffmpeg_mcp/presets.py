@@ -47,12 +47,15 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
     if video is None:
         raise ValueError("source has no video stream")
     w, h = p["size"]
+    box = ff.content_box(src)
+    unboxed = f"crop={box[0]}:{box[1]}:{box[2]}:{box[3]}," if box else ""
+    src_w, src_h = box[:2] if box else (video["width"], video["height"])
     if framing == "auto":
-        mismatch = abs((video["width"] / video["height"]) / (w / h) - 1)
+        mismatch = abs((src_w / src_h) / (w / h) - 1)
         framing = "crop" if mismatch < 0.05 else "blur"
     track = None
     if framing == "smart":
-        width_fraction = (w / h) / (video["width"] / video["height"])
+        width_fraction = (w / h) / (src_w / src_h)
         if width_fraction >= 1:
             raise ValueError("smart framing follows motion sideways; the source must be wider than the target")
         track = camera.focus_track(src, width_fraction)
@@ -60,7 +63,7 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
     fps = min(video["fps"] or 30, p["max_fps"])
     high_rate = fps > 30
     maxrate = p["video_k"][1 if high_rate else 0]
-    vf = f"[0:v]{_framing_filter(framing, w, h, focus_x, focus_y)},fps={fps},format=yuv420p[v]"
+    vf = f"[0:v]{unboxed}{_framing_filter(framing, w, h, focus_x, focus_y)},fps={fps},format=yuv420p[v]"
     ff.run([
         "-i", str(src), "-filter_complex", vf, "-map", "[v]", "-map", "0:a?",
         "-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-crf", "19",
@@ -77,6 +80,8 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
     if info["audio"] is None:
         warnings.append("no audio track")
     result = {"file": out, "preset": preset, "framing": framing, "fps": fps, "warnings": warnings}
+    if box:
+        result["removed_black_bars"] = f"kept {box[0]}x{box[1]} at {box[2]},{box[3]}"
     if track:
         result["focus_track"] = track
     return result

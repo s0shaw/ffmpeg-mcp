@@ -1,4 +1,7 @@
+import functools
 import json
+import math
+import re
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -52,3 +55,34 @@ def probe(path: Path) -> dict:
         elif s["codec_type"] == "audio" and result["audio"] is None:
             result["audio"] = {"codec": s["codec_name"], "channels": s.get("channels"), "sample_rate": s.get("sample_rate")}
     return result
+
+
+DETECT_WIDTH = 480
+MIN_BAR = 0.02
+
+
+@functools.cache
+def content_box(path: Path) -> tuple[int, int, int, int] | None:
+    """Picture area (w, h, x, y) inside baked-in black bars, or None when there are none."""
+    video = probe(path)["video"]
+    width, height = video["width"], video["height"]
+    small_h = round(height * DETECT_WIDTH / width / 2) * 2
+    out = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-an",
+         "-vf", f"fps=2,scale={DETECT_WIDTH}:{small_h},cropdetect=limit=24:round=2:reset=0:skip=0", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    ).stderr
+    found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", out)
+    if not found:
+        return None
+    w, h, x, y = map(int, found[-1])
+    # bars come in symmetric pairs; a lopsided box is dark content, not letterboxing
+    left, right, top, bottom = x, DETECT_WIDTH - w - x, y, small_h - h - y
+    keep_x = abs(left - right) <= 4 and min(left, right) >= DETECT_WIDTH * MIN_BAR
+    keep_y = abs(top - bottom) <= 4 and min(top, bottom) >= small_h * MIN_BAR
+    if not (keep_x or keep_y):
+        return None
+    sx, sy = width / DETECT_WIDTH, height / small_h
+    bx = math.ceil(left * sx / 2) * 2 if keep_x else 0
+    by = math.ceil(top * sy / 2) * 2 if keep_y else 0
+    return width - 2 * bx, height - 2 * by, bx, by

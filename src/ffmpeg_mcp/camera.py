@@ -34,10 +34,12 @@ def _hist(yuv: np.ndarray) -> np.ndarray:
 
 
 def frames(src: Path, start: float, end: float):
-    """Yields (gray image, color histogram) at RATE fps."""
+    """Yields (gray image, color histogram) at RATE fps, measured inside any black bars."""
+    box = ff.content_box(src)
+    unboxed = f"crop={box[0]}:{box[1]}:{box[2]}:{box[3]}," if box else ""
     proc = subprocess.Popen(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-t", str(end - start), "-i", str(src),
-         "-an", "-vf", f"fps={RATE},scale={W}:{H}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
+         "-an", "-vf", f"{unboxed}fps={RATE},scale={W}:{H}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     size = 3 * W * H
