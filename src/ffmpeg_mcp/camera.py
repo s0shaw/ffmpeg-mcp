@@ -24,17 +24,28 @@ MODEL[1::2, 2] = CENTERS[:, 1]
 MODEL[1::2, 3] = CENTERS[:, 0]
 
 
+def _hist(yuv: np.ndarray) -> np.ndarray:
+    """64-bin RGB histogram (4 levels per channel). Moves with content, not with camera motion."""
+    c, d, e = yuv[0] - 16, yuv[1] - 128, yuv[2] - 128
+    rgb = np.stack([1.164 * c + 1.596 * e, 1.164 * c - 0.392 * d - 0.813 * e, 1.164 * c + 2.017 * d])
+    q = (np.clip(rgb, 0, 255) // 64).astype(int).clip(0, 3)
+    h = np.bincount((q[0] * 16 + q[1] * 4 + q[2]).ravel(), minlength=64).astype(np.float32)
+    return h / h.sum()
+
+
 def frames(src: Path, start: float, end: float):
+    """Yields (gray image, color histogram) at RATE fps."""
     proc = subprocess.Popen(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(start), "-t", str(end - start), "-i", str(src),
-         "-an", "-vf", f"fps={RATE},scale={W}:{H}:flags=area,format=gray", "-f", "rawvideo", "-"],
+         "-an", "-vf", f"fps={RATE},scale={W}:{H}:flags=area,format=yuv444p", "-f", "rawvideo", "-"],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
-    size = W * H
+    size = 3 * W * H
     count = 0
     while len(chunk := proc.stdout.read(size)) == size:
         count += 1
-        yield np.frombuffer(chunk, np.uint8).reshape(H, W).astype(np.float32)
+        yuv = np.frombuffer(chunk, np.uint8).reshape(3, H, W).astype(np.float32)
+        yield yuv[0], _hist(yuv)
     err = proc.stderr.read().decode(errors="replace")
     if proc.wait() != 0 and not count:
         raise ff.FFmpegError(err.strip()[-2000:])
@@ -116,11 +127,12 @@ def measure(prev_img, img, prev_blocks, cur_blocks) -> dict:
 def measure_all(src: Path, start: float, end: float) -> list[dict]:
     out = []
     prev = prev_blocks = None
-    for i, img in enumerate(frames(src, start, end)):
+    for i, (img, hist) in enumerate(frames(src, start, end)):
         cur_blocks = blocks(img)
         if prev is not None:
-            out.append({"t": start + (i - 0.5) / RATE, **measure(prev, img, prev_blocks, cur_blocks)})
-        prev, prev_blocks = img, cur_blocks
+            out.append({"t": start + (i - 0.5) / RATE, **measure(prev, img, prev_blocks, cur_blocks),
+                        "hist": float(np.abs(hist - prev_hist).sum() / 2)})
+        prev, prev_blocks, prev_hist = img, cur_blocks, hist
     return out
 
 
@@ -138,6 +150,22 @@ def _camera_label(pan_x: float, pan_y: float, zoom: float, rot: float) -> str:
 
 
 CUT_DIFF, CUT_MATCH = 15, 0.2
+# color change across the pair: real cuts measured 0.12-0.42, shaky handheld in one room up to 0.16
+# shortcut: misses cuts between shots with the same colors (mirror, same room from another angle); add a
+# spatial check if such cuts show up in real footage
+CUT_HIST, CUT_HIST_ALONE = 0.25, 0.1
+
+
+def _broken(p: dict) -> bool:
+    """The camera model can't link the two frames: a cut, or motion too fast/blurred to follow."""
+    return p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH
+
+
+def _cuts(pairs: list[dict]) -> list[dict]:
+    """A cut changes the colors too. A lone break needs less change: shaky footage breaks in runs."""
+    broken = [_broken(p) for p in pairs] + [False]
+    return [p for i, p in enumerate(pairs) if broken[i] and (
+        p["hist"] >= CUT_HIST or (p["hist"] >= CUT_HIST_ALONE and not broken[i - 1] and not broken[i + 1]))]
 
 
 def _segment(pairs: list[dict], lo: float, hi: float, bucket: float, segments: list[dict]) -> list[float]:
@@ -163,13 +191,13 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
 
     start, end, _ = window(src, start, end)
     pairs = measure_all(src, start, end)
-    cut_pairs = [p for p in pairs if p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH]
+    cut_pairs = _cuts(pairs)
     # report the cut at the first frame of the new shot
     cuts = [round(p["t"] + 0.5 / RATE, 3) for p in cut_pairs]
     bounds = [start, *cuts, end]
     segments: list[dict] = []
     fixed: list[float] = []
-    steady = [p for p in pairs if p not in cut_pairs]
+    steady = [p for p in pairs if not _broken(p)]
     for lo, hi in zip(bounds, bounds[1:]):
         fixed += _segment(steady, lo, hi, bucket, segments)
     segments = [s for s in segments if s["_pairs"] or s["end"] - s["start"] >= bucket]
@@ -189,7 +217,7 @@ def analyze(src: Path, start: float = 0, end: float | None = None, bucket: float
                  "of picture content. Forward motion (driving, runner games) reads as zoom in. "
                  "objects_pct = share of the frame moving independently of the camera. "
                  "screen_fixed_overlay_pct = share of frame that stays put while the camera moves (HUD, UI, watermark). "
-                 "unknown = too little texture to tell."),
+                 "unknown = too little texture, or motion too fast/blurred to tell."),
     }
 
 
@@ -221,7 +249,7 @@ def focus_track(src: Path, width_fraction: float) -> list[dict]:
 
     start, end, _ = window(src, 0, None)
     pairs = [p for p in measure_all(src, start, end)]
-    cuts = [p["t"] + 0.5 / RATE for p in pairs if p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH]
+    cuts = [p["t"] + 0.5 / RATE for p in _cuts(pairs)]
     usable = [p for p in pairs if p["match"] >= 0.5]  # skip fades and blur where the camera model breaks down
     bounds = [start, *cuts, end]
     shots = []
