@@ -44,7 +44,7 @@ def test_add_text_and_crop(ws):
     assert abs(ff.probe(out)["duration"] - 6) < 0.15
 
     def frame(path, t):
-        return next(camera.frames(path, t, t + 0.2))
+        return next(camera.frames(path, t, t + 0.2))[0]
 
     assert np.abs(frame(out, 2) - frame(src, 2)).mean() > 1
     assert np.abs(frame(out, 4.5) - frame(src, 4.5)).mean() < 1

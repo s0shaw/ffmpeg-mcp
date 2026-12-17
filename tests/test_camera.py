@@ -45,6 +45,21 @@ def test_hard_cut(ws):
     assert len(result["cuts"]) == 1 and abs(result["cuts"][0] - 3) < 0.1
 
 
+def test_shaky_single_shot_has_no_cuts(tmp_path):
+    """Handheld chaos: one scene, the frame jumps far and blurs every frame. The camera model fails, no cut."""
+    still_image = tmp_path / "bg.png"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "mandelbrot=s=1920x1080",
+                    "-frames:v", "1", str(still_image)], check=True)
+    clip = tmp_path / "shaky.mp4"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-framerate", "30", "-t", "3",
+                    "-i", str(still_image), "-vf",
+                    "crop=1280:720:x='320+300*sin(n*1.7)':y='180+150*cos(n*2.3)',boxblur=6",
+                    "-pix_fmt", "yuv420p", str(clip)], check=True)
+    result = camera.analyze(clip)
+    assert result["cuts"] == []
+    assert camera.focus_track(clip, 0.32)[0]["end"] >= 2.9
+
+
 def test_focus_follows_motion(tmp_path):
     """Still background, a moving box on the right for 3s, hard cut, then on the left."""
     still_image = tmp_path / "bg.png"
@@ -55,7 +70,7 @@ def test_focus_follows_motion(tmp_path):
     graph = (f"{box};[box]split[b1][b2];"
              "[0]crop=1280:720:0:0,split[bg1][bg2];"
              "[bg1][b1]overlay=x='1000+60*sin(t*4)':y='300+60*cos(t*4)',trim=duration=3[s1];"
-             "[bg2]hflip[bgf];[bgf][b2]overlay=x='150+60*sin(t*4)':y='300+60*cos(t*4)',trim=duration=3,"
+             "[bg2]hflip,hue=h=120[bgf];[bgf][b2]overlay=x='150+60*sin(t*4)':y='300+60*cos(t*4)',trim=duration=3,"
              "setpts=PTS-STARTPTS[s2];[s1][s2]concat=n=2:v=1[out]")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-loop", "1", "-framerate", "30", "-t", "3",
                     "-i", str(still_image), "-f", "lavfi", "-i", "testsrc2=s=120x120:r=30:d=3",
