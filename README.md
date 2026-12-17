@@ -8,6 +8,8 @@ Models cannot watch video, so the server turns video into things they read well:
 - **Numbers for the whole video** (`motion_analysis`): hard cuts, camera pan/tilt/zoom/rotate with speeds,
   how much of the frame moves on its own, screen-fixed overlays, frozen or paused ranges. Computed from every
   frame at low resolution.
+- **Numbers for the soundtrack** (`audio_analysis`): silences, quiet points between words or beats, accents
+  (beats, hits) and a loudness curve. `waveform` draws it.
 - **Images on demand**: timestamped frame grids (`contact_sheet`), motion views (`motion_sheet`: frame
   difference, motion trail, motion vectors) and one frame per shot (`scenes`).
 
@@ -95,7 +97,7 @@ your machine. The random path is the only protection: do not share it, and stop 
 
 ## Limits
 
-- No audio analysis: cuts are chosen from the picture only, and a cut can land mid-word or mid-beat.
+- Audio is read as levels only (silences, dips, accents, loudness): no speech recognition or tempo.
 - `crop` and `smart` framing warn when the crop edge runs through burned-in subtitles or lyrics, but do not
   move to keep them; use `blur` for such videos.
 - Where no faces are found (cartoons, games, VR), `smart` follows motion and can lose the subject during
