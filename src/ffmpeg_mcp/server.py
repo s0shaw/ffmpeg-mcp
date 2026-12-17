@@ -157,7 +157,7 @@ def crop(workspace_name: str, x: int, y: int, width: int, height: int,
     + ". framing when the aspect ratio differs: blur (fit inside a blurred fill, keeps everything), "
     "crop (fill the frame; aim with focus_x/focus_y 0-1, e.g. focus_x=0.7 keeps the right side), "
     "fit (black bars), smart (crop that follows on-screen motion per shot and pans smoothly inside long shots; "
-    "returns focus_track so you can check it against motion_sheet), auto (crop if ratios match, else blur). "
+    "returns focus_track so you can check it against motion_sheet), auto (crop if ratios differ by under 10%, else blur). "
     "Check warnings and look at the result."
 ))
 def export(workspace_name: str, preset: str, framing: str = "auto", focus_x: float = 0.5, focus_y: float = 0.5,

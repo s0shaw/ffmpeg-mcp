@@ -52,7 +52,7 @@ def export(src: Path, out: Path, preset: str, framing: str = "auto",
     src_w, src_h = box[:2] if box else (video["width"], video["height"])
     if framing == "auto":
         mismatch = abs((src_w / src_h) / (w / h) - 1)
-        framing = "crop" if mismatch < 0.05 else "blur"
+        framing = "crop" if mismatch < 0.1 else "blur"
     track = None
     if framing == "smart":
         width_fraction = (w / h) / (src_w / src_h)
