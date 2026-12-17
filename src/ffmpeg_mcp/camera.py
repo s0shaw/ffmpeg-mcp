@@ -155,6 +155,9 @@ CUT_DIFF, CUT_MATCH = 15, 0.2
 # shortcut: misses cuts between shots with the same colors (mirror, same room from another angle); add a
 # spatial check if such cuts show up in real footage
 CUT_HIST, CUT_HIST_ALONE = 0.25, 0.1
+# inside a run of breaks (fast motion), a cut is a strong color change or a lone spike in picture change;
+# a VR jump scare measured hist 0.28 with diff only 1.3x its neighbors, a real cut 0.28 with 2.5x
+CUT_HIST_SURE, CUT_SPIKE = 0.4, 1.5
 
 
 def _broken(p: dict) -> bool:
@@ -162,11 +165,23 @@ def _broken(p: dict) -> bool:
     return p["diff"] > CUT_DIFF and p["match"] < CUT_MATCH
 
 
+def _spike(pairs: list[dict], i: int) -> bool:
+    around = [p["diff"] for p in pairs[max(0, i - 2):i] + pairs[i + 1:i + 3]]
+    return not around or pairs[i]["diff"] >= CUT_SPIKE * max(around)
+
+
 def _cuts(pairs: list[dict]) -> list[dict]:
     """A cut changes the colors too. A lone break needs less change: shaky footage breaks in runs."""
     broken = [_broken(p) for p in pairs] + [False]
-    return [p for i, p in enumerate(pairs) if broken[i] and (
-        p["hist"] >= CUT_HIST or (p["hist"] >= CUT_HIST_ALONE and not broken[i - 1] and not broken[i + 1]))]
+    cuts = []
+    for i, p in enumerate(pairs):
+        if not broken[i]:
+            continue
+        lone = not broken[i - 1] and not broken[i + 1]
+        if (p["hist"] >= CUT_HIST_ALONE if lone else
+                p["hist"] >= CUT_HIST_SURE or (p["hist"] >= CUT_HIST and _spike(pairs, i))):
+            cuts.append(p)
+    return cuts
 
 
 STILL_DIFF, STILL_MIN, STILL_GAP = 0.5, 0.3, 0.2

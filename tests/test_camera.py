@@ -104,3 +104,13 @@ def test_labels_name_dominant_moves_and_merge_drift():
     assert camera._camera_label(10, -6, 0, 0) == "pan right + tilt up"
     assert camera._same_move("pan left", "pan left + tilt up")
     assert not camera._same_move("static", "pan left")
+
+
+def test_fast_motion_color_change_is_not_a_cut():
+    def pair(diff, hist, match=0.05):
+        return {"diff": diff, "hist": hist, "match": match}
+    calm = [pair(4, 0.01, 0.6)] * 3
+    whip = [pair(26, 0.28), pair(20, 0.14), pair(15.5, 0.10), pair(18, 0.04)]
+    real = [pair(16.5, 0.05), pair(41, 0.28), pair(16, 0.03)]
+    assert camera._cuts(calm + whip + calm) == []
+    assert camera._cuts(calm + real + calm) == [real[1]]
